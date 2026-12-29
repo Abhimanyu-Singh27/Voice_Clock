@@ -83,12 +83,12 @@ public class AlarmSnoozeTest {
         assertNotNull(first);
         assertEquals(2, first.actions.length);
         assertEquals("Snooze 1m", first.actions[1].title.toString());
-        long clickedAt = System.currentTimeMillis();
         first.actions[1].actionIntent.send(); // Actual notification Snooze PendingIntent.
         awaitStopped();
         long deadline = awaitSnoozeSchedule();
         assertOriginalTrigger(initialTime + clockOffset, "Alarm after first snooze");
-        assertTrue(deadline >= clickedAt + 59000L && deadline <= System.currentTimeMillis() + 65000L);
+        assertEquals("Default scheduled mode should snooze to the next interval boundary",
+                initialTime + clockOffset + 60000L, deadline);
         sleepDisplay();
         long firstSnoozedObserved = awaitRinging();
         logTiming("Repeating alarm notification snooze", deadline, firstSnoozedObserved);
