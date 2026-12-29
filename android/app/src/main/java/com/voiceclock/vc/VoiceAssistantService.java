@@ -161,7 +161,20 @@ public class VoiceAssistantService extends Service {
             }
         }
 
-        startForeground(NOTIF_ID, createNotification());
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                androidx.core.app.ServiceCompat.startForeground(
+                        this,
+                        NOTIF_ID,
+                        createNotification(),
+                        android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
+                );
+            } else {
+                startForeground(NOTIF_ID, createNotification());
+            }
+        } catch (Exception e) {
+            Log.e("VOICE_CLOCK", "VoiceAssistantService startForeground failed: ", e);
+        }
         shouldRun = true;
         activeService = this;
 

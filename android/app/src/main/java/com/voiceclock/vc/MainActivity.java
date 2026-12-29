@@ -3,6 +3,7 @@ package com.voiceclock.vc;
 import android.app.AlarmManager;
 import android.app.KeyguardManager;
 import android.app.PendingIntent;
+import android.content.ActivityNotFoundException;
 import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
@@ -21,8 +22,11 @@ import android.speech.tts.Voice;
 import android.util.Log;
 import android.view.KeyEvent;
 import android.view.WindowManager;
+import android.util.Base64;
+import android.net.Uri;
 import android.webkit.JavascriptInterface;
 import android.webkit.PermissionRequest;
+import android.webkit.ValueCallback;
 import android.webkit.WebChromeClient;
 import android.webkit.WebView;
 import android.location.Location;
@@ -31,14 +35,19 @@ import androidx.core.content.ContextCompat;
 
 import com.getcapacitor.BridgeActivity;
 import java.util.ArrayList;
+import java.io.File;
+import java.io.FileOutputStream;
 import java.util.Locale;
 import java.util.Set;
 
 public class MainActivity extends BridgeActivity {
 
+    private static final int AUDIO_FILE_CHOOSER_REQUEST = 7241;
+
     public static volatile MainActivity activeInstance = null;
 
     private WebView webView;
+    private ValueCallback<Uri[]> pendingAudioFileCallback;
     private BroadcastReceiver voiceReceiver;
     private BroadcastReceiver screenOffReceiver;
     private BroadcastReceiver reminderReceiver;
@@ -51,6 +60,7 @@ public class MainActivity extends BridgeActivity {
     private String currentVoiceLanguage = "bilingual";
     private String pendingVoiceLang = "bilingual";
     private TextToSpeech mainTts;
+    private boolean hasPromptedNotifications = false;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -70,6 +80,8 @@ public class MainActivity extends BridgeActivity {
                         | WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
         );
 
+        requestEssentialAlarmPermissions();
+
         webView = bridge.getWebView();
 
         webView.getSettings().setJavaScriptEnabled(true);
@@ -77,6 +89,32 @@ public class MainActivity extends BridgeActivity {
         webView.getSettings().setMediaPlaybackRequiresUserGesture(false);
 
         webView.setWebChromeClient(new WebChromeClient() {
+            @Override
+            public boolean onShowFileChooser(WebView view, ValueCallback<Uri[]> filePathCallback,
+                    FileChooserParams fileChooserParams) {
+                if (pendingAudioFileCallback != null) {
+                    pendingAudioFileCallback.onReceiveValue(null);
+                    pendingAudioFileCallback = null;
+                }
+                pendingAudioFileCallback = filePathCallback;
+
+                Intent picker = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+                picker.addCategory(Intent.CATEGORY_OPENABLE);
+                picker.setType("audio/*");
+                picker.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION
+                        | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
+                try {
+                    startActivityForResult(Intent.createChooser(picker, "Choose an audio file"),
+                            AUDIO_FILE_CHOOSER_REQUEST);
+                    return true;
+                } catch (ActivityNotFoundException e) {
+                    pendingAudioFileCallback = null;
+                    filePathCallback.onReceiveValue(null);
+                    Log.e("VOICE_CLOCK", "No audio file picker is available", e);
+                    return false;
+                }
+            }
+
             @Override
             public void onPermissionRequest(PermissionRequest request) {
                 request.grant(request.getResources());
@@ -152,6 +190,9 @@ public class MainActivity extends BridgeActivity {
             @Override
             public void onReceive(Context context, Intent intent) {
                 if (intent != null && Intent.ACTION_SCREEN_OFF.equals(intent.getAction())) {
+                    // AlarmActivity owns physical-button actions while its full-screen
+                    // alarm/task UI is active. Avoid handling the same power press twice.
+                    if (AlarmActivity.isShowingAlarmScreen) return;
                     if (isAlarmRinging) {
                         String powerAction = AlarmPreferences.getPowerButtonAction(MainActivity.this);
                         if ("Dismiss".equalsIgnoreCase(powerAction)) {
@@ -174,11 +215,12 @@ public class MainActivity extends BridgeActivity {
             public void onReceive(Context context, Intent intent) {
                 if (intent != null && "com.voiceclock.vc.ALARM_TRIGGER".equals(intent.getAction())) {
                     String id = intent.getStringExtra("alarmId");
-                    if (id != null && !AlarmPreferences.isAlarmActive(MainActivity.this, id)) {
-                        Log.w("VOICE_CLOCK", "MainActivity alarmTriggerReceiver: Alarm " + id + " is not active/deleted. Dropping.");
+                    if (id != null && AlarmPreferences.isAlarmPermanentlyDeleted(MainActivity.this, id)) {
+                        Log.w("VOICE_CLOCK", "MainActivity alarmTriggerReceiver: Alarm " + id + " is blacklisted/deleted. Dropping.");
                         return;
                     }
                     wakeScreenAndShowAlarm(intent);
+                    showTaskReminderIfVisible(intent);
                 }
             }
         };
@@ -195,6 +237,11 @@ public class MainActivity extends BridgeActivity {
                 if (intent != null && "com.voiceclock.vc.ACTION_ALARM_EVENT".equals(intent.getAction())) {
                     String action = intent.getStringExtra("action");
                     String alarmId = intent.getStringExtra("alarmId");
+                    if ("snooze".equalsIgnoreCase(action)) {
+                        // The WebView may be paused. Clear hardware-button ringing state now.
+                        isAlarmRinging = false;
+                        stopAlarmVibration();
+                    }
                     if (webView != null) {
                         String cleanId = (alarmId != null) ? alarmId.replace("'", "\\'") : "";
                         String cleanAction = (action != null) ? action.replace("'", "\\'") : "dismiss";
@@ -219,11 +266,21 @@ public class MainActivity extends BridgeActivity {
         }
     }
 
+    private void showTaskReminderIfVisible(Intent intent) {
+        if (intent == null || !"task".equals(intent.getStringExtra("type")) || !hasWindowFocus()) return;
+        Intent taskScreen = new Intent(this, AlarmActivity.class);
+        taskScreen.setAction("com.voiceclock.vc.ACTION_ALARM_RING_" + intent.getStringExtra("alarmId"));
+        if (intent.getExtras() != null) taskScreen.putExtras(intent.getExtras());
+        taskScreen.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP
+                | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+        startActivity(taskScreen);
+    }
+
     private void wakeScreenAndShowAlarm(Intent intent) {
         if (intent == null) return;
         String id = intent.getStringExtra("alarmId");
-        if (id != null && !AlarmPreferences.isAlarmActive(this, id)) {
-            Log.w("VOICE_CLOCK", "wakeScreenAndShowAlarm: Alarm " + id + " is not active/deleted. Dropping.");
+        if (id != null && AlarmPreferences.isAlarmPermanentlyDeleted(this, id)) {
+            Log.w("VOICE_CLOCK", "wakeScreenAndShowAlarm: Alarm " + id + " is blacklisted/deleted. Dropping.");
             return;
         }
         runOnUiThread(() -> {
@@ -375,9 +432,32 @@ public class MainActivity extends BridgeActivity {
                     String voice,
                     long intervalMs
             ) {
+                scheduleAlarm(alarmId, triggerAtMillis, label, type, text, voice, intervalMs, null);
+            }
+
+            @JavascriptInterface
+            public void scheduleAlarm(
+                    String alarmId,
+                    long triggerAtMillis,
+                    String label,
+                    String type,
+                    String text,
+                    String voice,
+                    long intervalMs,
+                    String audioData
+            ) {
                 final String selectedVoice = (voice != null && !voice.trim().isEmpty()) ? voice : "female_1";
-                AlarmPreferences.saveAlarm(MainActivity.this, alarmId, triggerAtMillis, label, type, text, selectedVoice, intervalMs);
+                String audioUri = null;
+                if ("upload".equalsIgnoreCase(type) || "file".equalsIgnoreCase(type)) {
+                    if (audioData != null && !audioData.trim().isEmpty()) {
+                        audioUri = persistAlarmAudio(alarmId, audioData);
+                    }
+                } else {
+                    deleteAlarmAudio(alarmId);
+                }
+                AlarmPreferences.saveAlarm(MainActivity.this, alarmId, triggerAtMillis, label, type, text, selectedVoice, intervalMs, audioUri);
                 AlarmPreferences.scheduleAlarmClock(MainActivity.this, alarmId, triggerAtMillis, label, type, text, selectedVoice, intervalMs);
+                requestEssentialAlarmPermissions();
             }
 
             @JavascriptInterface
@@ -404,6 +484,30 @@ public class MainActivity extends BridgeActivity {
             }
 
             @JavascriptInterface
+            public void startTaskReminderNative(String taskId, String title, String voice) {
+                runOnUiThread(() -> {
+                    if (AlarmPreferences.isAlarmPermanentlyDeleted(MainActivity.this, taskId)) return;
+                    Intent trigger = new Intent(MainActivity.this, AlarmReceiver.class);
+                    trigger.setAction("com.voiceclock.vc.ACTION_ALARM_TRIGGER_" + taskId);
+                    trigger.putExtra("alarmId", taskId);
+                    trigger.putExtra("type", "task");
+                    trigger.putExtra("mode", "task");
+                    trigger.putExtra("label", title);
+                    trigger.putExtra("text", title);
+                    trigger.putExtra("voice", voice != null ? voice : "female_1");
+                    AlarmPreferences.SavedAlarm saved = AlarmPreferences.getAlarm(MainActivity.this, taskId);
+                    if (saved != null) {
+                        trigger.putExtra("intervalMs", saved.intervalMs);
+                        trigger.putExtra("triggerTime", saved.snoozedUntil > 0
+                                ? saved.snoozedUntil : saved.triggerTime);
+                    }
+                    // Reuse the exact-alarm path: notification first, then sound and native controls.
+                    new AlarmReceiver().onReceive(MainActivity.this, trigger);
+                    showTaskReminderIfVisible(trigger);
+                });
+            }
+
+            @JavascriptInterface
             public void startAlarmServiceNative(String alarmId, String label, String type, String text, String voice) {
                 try {
                     Intent serviceIntent = new Intent(MainActivity.this, AlarmService.class);
@@ -418,6 +522,12 @@ public class MainActivity extends BridgeActivity {
                     if (sa != null && sa.intervalMs > 0) {
                         serviceIntent.putExtra("intervalMs", sa.intervalMs);
                     }
+                    if (sa != null && sa.triggerTime > 0) {
+                        serviceIntent.putExtra("triggerTime", sa.triggerTime);
+                    }
+                    if (sa != null && sa.audioUri != null) {
+                        serviceIntent.putExtra("uri", sa.audioUri);
+                    }
                     ContextCompat.startForegroundService(MainActivity.this, serviceIntent);
                 } catch (Exception e) {
                     Log.e("VOICE_CLOCK", "Failed to start AlarmService natively", e);
@@ -427,6 +537,7 @@ public class MainActivity extends BridgeActivity {
             @JavascriptInterface
             public void cancelAlarm(String alarmId) {
                 if (alarmId == null || alarmId.trim().isEmpty()) return;
+                deleteAlarmAudio(alarmId);
                 AlarmPreferences.permanentlyDeleteAlarm(MainActivity.this, alarmId);
                 AlarmPreferences.cancelAllAlarmIntents(MainActivity.this, alarmId);
                 stopAlarmVibration();
@@ -434,15 +545,14 @@ public class MainActivity extends BridgeActivity {
             }
 
             @JavascriptInterface
-            public void stopAlarmService() {
-                try {
-                    Intent stop =
-                            new Intent(MainActivity.this, AlarmService.class);
-                    stop.setAction("STOP_ALARM");
-                    startService(stop);
-                    stopService(stop);
-                } catch (Exception ignored) {}
+            public void setAlarmRepeatDays(String alarmId, String repeatDaysJson) {
+                AlarmPreferences.setRepeatDays(MainActivity.this, alarmId, repeatDaysJson);
+            }
 
+            @JavascriptInterface
+            public void stopAlarmService() {
+                AlarmService.stopRinging(MainActivity.this);
+                AlarmNotificationHelper.cancelAlarmNotification(MainActivity.this);
                 stopAlarmVibration();
                 stopNativeTTS();
             }
@@ -512,22 +622,23 @@ public class MainActivity extends BridgeActivity {
                 String text = sa != null ? sa.text : "";
                 String voice = sa != null ? sa.voice : "female_1";
                 long intervalMs = sa != null ? sa.intervalMs : 0L;
-                AlarmPreferences.scheduleAlarmClock(MainActivity.this, alarmId, newTriggerTime, label, type, text, voice, intervalMs);
+                AlarmPreferences.scheduleSnoozedAlarm(MainActivity.this, alarmId, newTriggerTime, label, type, text, voice, intervalMs);
             }
 
             @JavascriptInterface
             public void syncAlarmDismiss(String alarmId) {
                 if (alarmId == null || alarmId.trim().isEmpty()) return;
-                AlarmPreferences.recordPendingAction(MainActivity.this, alarmId, "dismiss");
+                // Clear any residual pending action for dismiss since JavaScript is actively handling it
+                AlarmPreferences.consumePendingAction(MainActivity.this);
                 stopAlarmVibration();
                 stopNativeTTS();
-                try {
-                    Intent stop = new Intent(MainActivity.this, AlarmService.class);
-                    stop.setAction("STOP_ALARM");
-                    stop.putExtra("alarmId", alarmId);
-                    startService(stop);
-                    stopService(stop);
-                } catch (Exception ignored) {}
+                AlarmService.stopRinging(MainActivity.this);
+                AlarmNotificationHelper.cancelAlarmNotification(MainActivity.this, alarmId);
+            }
+
+            @JavascriptInterface
+            public void setAlarmSnoozeMode(String alarmId, String snoozeMode) {
+                AlarmPreferences.setAlarmSnoozeMode(MainActivity.this, alarmId, snoozeMode);
             }
 
             @JavascriptInterface
@@ -823,6 +934,11 @@ public class MainActivity extends BridgeActivity {
             }
 
             @JavascriptInterface
+            public void setRestoreAlarmsAfterRestart(boolean enabled) {
+                AlarmPreferences.setRestoreAlarmsAfterRestart(MainActivity.this, enabled);
+            }
+
+            @JavascriptInterface
             public void setNativeAppLanguage(String lang) {
                 AlarmPreferences.setAppLanguage(MainActivity.this, lang);
             }
@@ -901,7 +1017,11 @@ public class MainActivity extends BridgeActivity {
                             return;
                         }
 
-                        // If user has not granted (initial run or previously denied): ask permission
+                        // The setup prompt is a first-run request. Do not reopen it
+                        // on every WebView ready callback or activity recreation.
+                        if (AlarmPreferences.hasPromptedBatteryOptimization(MainActivity.this)) return;
+
+                        AlarmPreferences.markBatteryOptimizationPrompted(MainActivity.this);
                         try {
                             Intent intent = new Intent(android.provider.Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS);
                             intent.setData(android.net.Uri.parse("package:" + getPackageName()));
@@ -918,60 +1038,7 @@ public class MainActivity extends BridgeActivity {
 
             @JavascriptInterface
             public void checkAllAlarmPermissions() {
-                runOnUiThread(() -> {
-                    // 1. Exact Alarm (Android 12+)
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                        AlarmManager am = (AlarmManager) getSystemService(Context.ALARM_SERVICE);
-                        if (am != null && !am.canScheduleExactAlarms()) {
-                            try {
-                                Intent intent = new Intent(android.provider.Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM);
-                                intent.setData(android.net.Uri.parse("package:" + getPackageName()));
-                                startActivity(intent);
-                                return;
-                            } catch (Exception ignored) {}
-                        }
-                    }
-
-                    // 2. Battery Optimization (Android 6+)
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-                        PowerManager pm = (PowerManager) getSystemService(Context.POWER_SERVICE);
-                        boolean systemIgnoring = pm != null && pm.isIgnoringBatteryOptimizations(getPackageName());
-                        boolean userAlreadyAllowed = AlarmPreferences.isBatteryOptimizationAllowed(MainActivity.this);
-                        if (!systemIgnoring && !userAlreadyAllowed) {
-                            try {
-                                Intent intent = new Intent(android.provider.Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS);
-                                intent.setData(android.net.Uri.parse("package:" + getPackageName()));
-                                startActivityForResult(intent, 1005);
-                                return;
-                            } catch (Exception ignored) {}
-                        }
-                    }
-
-                    // 3. Draw over other apps (Overlay) - Crucial for background UI popup over lock screen
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-                        if (!android.provider.Settings.canDrawOverlays(MainActivity.this)) {
-                            try {
-                                Intent intent = new Intent(android.provider.Settings.ACTION_MANAGE_OVERLAY_PERMISSION);
-                                intent.setData(android.net.Uri.parse("package:" + getPackageName()));
-                                startActivity(intent);
-                                return;
-                            } catch (Exception ignored) {}
-                        }
-                    }
-
-                    // 4. Full screen intent (Android 14+)
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-                        android.app.NotificationManager nm = (android.app.NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
-                        if (nm != null && !nm.canUseFullScreenIntent()) {
-                            try {
-                                Intent intent = new Intent(android.provider.Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT);
-                                intent.setData(android.net.Uri.parse("package:" + getPackageName()));
-                                startActivity(intent);
-                                return;
-                            } catch (Exception ignored) {}
-                        }
-                    }
-                });
+                requestEssentialAlarmPermissions();
             }
 
             @JavascriptInterface
@@ -1056,6 +1123,51 @@ public class MainActivity extends BridgeActivity {
             }
 
         }, "AndroidVoice");
+    }
+
+    private String persistAlarmAudio(String alarmId, String audioData) {
+        if (alarmId == null || alarmId.trim().isEmpty() || audioData == null) return null;
+        try {
+            int comma = audioData.indexOf(',');
+            String mimeType = comma > 5 && audioData.startsWith("data:")
+                    ? audioData.substring(5, audioData.indexOf(';', 5) > 0 ? audioData.indexOf(';', 5) : comma)
+                    : "";
+            String encoded = comma >= 0 ? audioData.substring(comma + 1) : audioData;
+            byte[] bytes = Base64.decode(encoded, Base64.DEFAULT);
+            if (bytes.length == 0) return null;
+            String safeId = alarmId.replaceAll("[^A-Za-z0-9_-]", "_");
+            File directory = new File(getFilesDir(), "alarm_audio");
+            if (!directory.exists() && !directory.mkdirs()) return null;
+            String extension = android.webkit.MimeTypeMap.getSingleton().getExtensionFromMimeType(mimeType);
+            if (extension == null || extension.trim().isEmpty()) extension = "audio";
+            File audioFile = new File(directory, safeId + "." + extension);
+            try (FileOutputStream output = new FileOutputStream(audioFile, false)) {
+                output.write(bytes);
+                output.flush();
+            }
+            File[] previousFiles = directory.listFiles((dir, name) -> name.startsWith(safeId + ".") && !name.equals(audioFile.getName()));
+            if (previousFiles != null) {
+                for (File previous : previousFiles) previous.delete();
+            }
+            return android.net.Uri.fromFile(audioFile).toString();
+        } catch (Exception e) {
+            Log.e("VOICE_CLOCK", "Could not save selected alarm audio", e);
+            return null;
+        }
+    }
+
+    private void deleteAlarmAudio(String alarmId) {
+        if (alarmId == null || alarmId.trim().isEmpty()) return;
+        String safeId = alarmId.replaceAll("[^A-Za-z0-9_-]", "_");
+        File directory = new File(getFilesDir(), "alarm_audio");
+        File[] audioFiles = directory.listFiles((dir, name) -> name.startsWith(safeId + "."));
+        if (audioFiles != null) {
+            for (File audioFile : audioFiles) {
+                if (audioFile.exists() && !audioFile.delete()) {
+                    Log.w("VOICE_CLOCK", "Could not remove old selected alarm audio for " + alarmId);
+                }
+            }
+        }
     }
 
     public void startAlarmVibration() {
@@ -1163,6 +1275,69 @@ public class MainActivity extends BridgeActivity {
         }
     }
 
+    public void requestEssentialAlarmPermissions() {
+        runOnUiThread(() -> {
+            // 0. Notification permission (Android 13+ / API 33+)
+            // Required so heads-up alarm notifications wake the screen with Snooze/Dismiss actions
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                if (!hasPromptedNotifications && ContextCompat.checkSelfPermission(this, android.Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+                    hasPromptedNotifications = true;
+                    requestPermissions(new String[]{android.Manifest.permission.POST_NOTIFICATIONS}, 1006);
+                    return;
+                }
+            }
+
+            // 1. Exact Alarm (Android 12+ / API 31+)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                AlarmManager am = (AlarmManager) getSystemService(Context.ALARM_SERVICE);
+                if (am != null && !am.canScheduleExactAlarms()) {
+                    try {
+                        Intent intent = new Intent(android.provider.Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM);
+                        intent.setData(android.net.Uri.parse("package:" + getPackageName()));
+                        startActivity(intent);
+                        return;
+                    } catch (Exception ignored) {}
+                }
+            }
+
+            // 2. Battery Optimization (Android 6+ / API 23+)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                PowerManager pm = (PowerManager) getSystemService(Context.POWER_SERVICE);
+                boolean systemIgnoring = pm != null && pm.isIgnoringBatteryOptimizations(getPackageName());
+                boolean userAlreadyAllowed = AlarmPreferences.isBatteryOptimizationAllowed(this);
+                boolean hasPrompted = AlarmPreferences.hasPromptedBatteryOptimization(this);
+                if (!systemIgnoring && !userAlreadyAllowed && !hasPrompted) {
+                    AlarmPreferences.markBatteryOptimizationPrompted(this);
+                    try {
+                        Intent intent = new Intent(android.provider.Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS);
+                        intent.setData(android.net.Uri.parse("package:" + getPackageName()));
+                        startActivityForResult(intent, 1005);
+                        return;
+                    } catch (Exception e) {
+                        try {
+                            Intent fallback = new Intent(android.provider.Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS);
+                            startActivity(fallback);
+                            return;
+                        } catch (Exception ignored) {}
+                    }
+                }
+            }
+
+            // 3. Full screen intent (Android 14+ / API 34+)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                android.app.NotificationManager nm = (android.app.NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
+                if (nm != null && !nm.canUseFullScreenIntent()) {
+                    try {
+                        Intent intent = new Intent(android.provider.Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT);
+                        intent.setData(android.net.Uri.parse("package:" + getPackageName()));
+                        startActivity(intent);
+                        return;
+                    } catch (Exception ignored) {}
+                }
+            }
+        });
+    }
+
     @Override
     public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults);
@@ -1179,6 +1354,9 @@ public class MainActivity extends BridgeActivity {
                     webView.evaluateJavascript("if(window.onAndroidLocationGranted) window.onAndroidLocationGranted()", null);
                 }
             });
+        } else if (requestCode == 1006) {
+            Log.d("VOICE_CLOCK", "POST_NOTIFICATIONS result: " + (grantResults.length > 0 && grantResults[0] == PackageManager.PERMISSION_GRANTED));
+            requestEssentialAlarmPermissions();
         }
     }
 
@@ -1472,6 +1650,15 @@ public class MainActivity extends BridgeActivity {
     @Override
     public void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode == AUDIO_FILE_CHOOSER_REQUEST) {
+            ValueCallback<Uri[]> callback = pendingAudioFileCallback;
+            pendingAudioFileCallback = null;
+            if (callback != null) {
+                Uri selectedUri = resultCode == RESULT_OK && data != null ? data.getData() : null;
+                callback.onReceiveValue(selectedUri == null ? null : new Uri[] { selectedUri });
+            }
+            return;
+        }
         if (requestCode == 1005) {
             PowerManager pm = (PowerManager) getSystemService(Context.POWER_SERVICE);
             boolean systemIgnoring = (pm != null && pm.isIgnoringBatteryOptimizations(getPackageName()));

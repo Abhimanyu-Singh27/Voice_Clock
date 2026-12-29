@@ -6,7 +6,6 @@ import android.content.Context;
 import android.content.Intent;
 import android.media.AudioAttributes;
 import android.media.MediaPlayer;
-import android.media.RingtoneManager;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Handler;
@@ -23,7 +22,6 @@ public class AlarmService extends Service {
 
     private MediaPlayer mediaPlayer;
     private PowerManager.WakeLock cpuWakeLock;
-    private PowerManager.WakeLock screenWakeLock;
     private String currentAlarmId;
     private final Handler ttsHandler = new Handler(Looper.getMainLooper());
     private Runnable ttsRepeatRunnable = null;
@@ -36,10 +34,12 @@ public class AlarmService extends Service {
     private float targetVolume = 1.0f;
     private volatile boolean isRinging = false;
     private volatile boolean isTtsActive = false;
+    public static volatile AlarmService activeInstance = null;
 
     @Override
     public void onCreate() {
         super.onCreate();
+        activeInstance = this;
         AlarmNotificationHelper.createNotificationChannel(this);
         createWakeLocks();
         acquireWakeLocks();
@@ -55,30 +55,14 @@ public class AlarmService extends Service {
             );
             cpuWakeLock.setReferenceCounted(false);
 
-            // Screen lock physically illuminates and keeps the display on
-            try {
-                screenWakeLock = powerManager.newWakeLock(
-                        PowerManager.SCREEN_BRIGHT_WAKE_LOCK
-                                | PowerManager.ACQUIRE_CAUSES_WAKEUP
-                                | PowerManager.ON_AFTER_RELEASE,
-                        WAKELOCK_TAG + ":Screen"
-                );
-                screenWakeLock.setReferenceCounted(false);
-            } catch (Exception e) {
-                Log.w("VOICE_CLOCK", "Could not create screen wake lock in AlarmService", e);
-            }
         }
     }
 
     private void acquireWakeLocks() {
-        if (cpuWakeLock != null && !cpuWakeLock.isHeld()) {
+        if (cpuWakeLock != null) {
             try {
+                if (cpuWakeLock.isHeld()) cpuWakeLock.release();
                 cpuWakeLock.acquire(10 * 60 * 1000L); // 10 minutes
-            } catch (Exception ignored) {}
-        }
-        if (screenWakeLock != null && !screenWakeLock.isHeld()) {
-            try {
-                screenWakeLock.acquire(60 * 1000L); // 60 seconds
             } catch (Exception ignored) {}
         }
     }
@@ -87,11 +71,6 @@ public class AlarmService extends Service {
         if (cpuWakeLock != null && cpuWakeLock.isHeld()) {
             try {
                 cpuWakeLock.release();
-            } catch (Exception ignored) {}
-        }
-        if (screenWakeLock != null && screenWakeLock.isHeld()) {
-            try {
-                screenWakeLock.release();
             } catch (Exception ignored) {}
         }
         AlarmReceiver.releaseStaticWakeLocks();
@@ -109,6 +88,21 @@ public class AlarmService extends Service {
         String action = intent.getAction();
 
         if ("STOP_ALARM".equals(action)) {
+            String targetId = intent.getStringExtra("alarmId");
+            if (targetId == null) targetId = currentAlarmId;
+            boolean reschedule = intent.getBooleanExtra("reschedule", false);
+            if (reschedule && targetId != null) {
+                AlarmPreferences.recordPendingAction(this, targetId, "dismiss");
+                AlarmPreferences.rescheduleNextTrigger(this, targetId);
+                try {
+                    Intent bIntent = new Intent("com.voiceclock.vc.ACTION_ALARM_EVENT");
+                    bIntent.addFlags(Intent.FLAG_RECEIVER_FOREGROUND);
+                    bIntent.putExtra("action", "dismiss");
+                    bIntent.putExtra("alarmId", targetId);
+                    bIntent.setPackage(getPackageName());
+                    sendBroadcast(bIntent);
+                } catch (Exception ignored) {}
+            }
             stopAlarm();
             return START_NOT_STICKY;
         }
@@ -118,9 +112,8 @@ public class AlarmService extends Service {
         }
 
         String newAlarmId = intent.getStringExtra("alarmId");
-        if (newAlarmId != null && !AlarmPreferences.isAlarmActive(this, newAlarmId)) {
-            Log.w("VOICE_CLOCK", "AlarmService: Alarm " + newAlarmId + " is deleted or inactive. Stopping service!");
-            AlarmPreferences.cancelAllAlarmIntents(this, newAlarmId);
+        if (newAlarmId != null && AlarmPreferences.isAlarmPermanentlyDeleted(this, newAlarmId)) {
+            Log.w("VOICE_CLOCK", "AlarmService: Alarm " + newAlarmId + " is deleted. Stopping service!");
             stopAlarm();
             return START_NOT_STICKY;
         }
@@ -139,43 +132,30 @@ public class AlarmService extends Service {
             VoiceAssistantService.activeService.pauseListeningForTTS();
         }
 
-        // Immediately wake CPU and display hardware
+        // Keep audio running while the notification launches the alarm screen.
         acquireWakeLocks();
 
-        // Start foreground notification with full-screen intent
-        startForeground(
-                AlarmNotificationHelper.NOTIFICATION_ID,
-                AlarmNotificationHelper.createNotification(this, intent)
-        );
-
-        // Open full-screen AlarmActivity to turn on screen and show Snooze/Dismiss UI
-        Intent alarmIntent = new Intent(this, AlarmActivity.class);
-        alarmIntent.setAction("com.voiceclock.vc.ACTION_ALARM_RING_" + ((currentAlarmId != null) ? currentAlarmId : System.currentTimeMillis()));
-        if (intent.getExtras() != null) {
-            alarmIntent.putExtras(intent.getExtras());
-        }
-        alarmIntent.addFlags(
-                Intent.FLAG_ACTIVITY_NEW_TASK
-                        | Intent.FLAG_ACTIVITY_CLEAR_TOP
-                        | Intent.FLAG_ACTIVITY_SINGLE_TOP
-                        | Intent.FLAG_ACTIVITY_REORDER_TO_FRONT
-        );
-
+        // Start foreground notification with full-screen intent (using ServiceCompat with required Android 14 type)
         try {
-            android.os.Bundle optionsBundle = null;
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-                android.app.ActivityOptions options = android.app.ActivityOptions.makeBasic();
-                options.setPendingIntentBackgroundActivityStartMode(android.app.ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED);
-                optionsBundle = options.toBundle();
-            }
-            if (optionsBundle != null) {
-                startActivity(alarmIntent, optionsBundle);
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                androidx.core.app.ServiceCompat.startForeground(
+                        this,
+                        AlarmNotificationHelper.NOTIFICATION_ID,
+                        AlarmNotificationHelper.createNotification(this, intent),
+                        android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
+                );
             } else {
-                startActivity(alarmIntent);
+                startForeground(
+                        AlarmNotificationHelper.NOTIFICATION_ID,
+                        AlarmNotificationHelper.createNotification(this, intent)
+                );
             }
         } catch (Exception e) {
-            Log.w("VOICE_CLOCK", "Direct startActivity from AlarmService threw exception: " + e.getMessage());
+            Log.e("VOICE_CLOCK", "AlarmService startForeground failed: ", e);
         }
+
+        // The foreground notification owns the full-screen launch; opening the activity
+        // here can race notification actions and restart a dismissed alarm.
 
         // 1. Auto-silence setup
         final int silenceSecs = AlarmPreferences.getSilenceAfter(this);
@@ -185,7 +165,19 @@ public class AlarmService extends Service {
         }
         if (silenceSecs > 0) {
             autoSilenceRunnable = () -> {
-                Log.d("VOICE_CLOCK", "Auto-silence duration reached: " + silenceSecs + "s. Stopping alarm.");
+                Log.d("VOICE_CLOCK", "Auto-silence duration reached: " + silenceSecs + "s. Rescheduling and stopping alarm.");
+                if (currentAlarmId != null) {
+                    AlarmPreferences.recordPendingAction(this, currentAlarmId, "dismiss");
+                    AlarmPreferences.rescheduleNextTrigger(this, currentAlarmId);
+                    try {
+                        Intent bIntent = new Intent("com.voiceclock.vc.ACTION_ALARM_EVENT");
+                        bIntent.addFlags(Intent.FLAG_RECEIVER_FOREGROUND);
+                        bIntent.putExtra("action", "dismiss");
+                        bIntent.putExtra("alarmId", currentAlarmId);
+                        bIntent.setPackage(getPackageName());
+                        sendBroadcast(bIntent);
+                    } catch (Exception ignored) {}
+                }
                 stopAlarm();
             };
             silenceHandler.postDelayed(autoSilenceRunnable, silenceSecs * 1000L);
@@ -193,7 +185,7 @@ public class AlarmService extends Service {
 
         // 2. Volume and gradual increase setup
         final int alarmVol = AlarmPreferences.getAlarmVolume(this);
-        targetVolume = Math.max(0.05f, Math.min(1.0f, alarmVol / 100.0f));
+        targetVolume = Math.max(0.0f, Math.min(1.0f, alarmVol / 100.0f));
         final int gradualSecs = AlarmPreferences.getGradualVolumeSeconds(this);
 
         if (gradualRunnable != null) {
@@ -202,10 +194,11 @@ public class AlarmService extends Service {
         }
 
         if (gradualSecs > 0) {
-            currentVolume = 0.05f;
+            currentVolume = Math.min(0.05f, targetVolume);
             final long intervalMs = 250L;
             final float totalSteps = (gradualSecs * 1000f) / intervalMs;
-            final float stepVolume = (targetVolume - 0.05f) / Math.max(1f, totalSteps);
+            final float startingVolume = currentVolume;
+            final float stepVolume = (targetVolume - startingVolume) / Math.max(1f, totalSteps);
 
             gradualRunnable = new Runnable() {
                 @Override
@@ -233,9 +226,13 @@ public class AlarmService extends Service {
             try {
                 vibrator = (Vibrator) getSystemService(Context.VIBRATOR_SERVICE);
                 if (vibrator != null && vibrator.hasVibrator()) {
-                    long[] pattern = {0, 600, 400, 600, 400};
+                    long[] pattern = { 0, 800, 600 };
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                        vibrator.vibrate(android.os.VibrationEffect.createWaveform(pattern, 0));
+                        AudioAttributes audioAttributes = new AudioAttributes.Builder()
+                                .setUsage(AudioAttributes.USAGE_ALARM)
+                                .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                                .build();
+                        vibrator.vibrate(android.os.VibrationEffect.createWaveform(pattern, 0), audioAttributes);
                     } else {
                         vibrator.vibrate(pattern, 0);
                     }
@@ -248,9 +245,14 @@ public class AlarmService extends Service {
         String text = intent.getStringExtra("text");
         String voice = intent.getStringExtra("voice");
         String uri = intent.getStringExtra("uri");
+        AlarmPreferences.SavedAlarm savedAlarm = newAlarmId != null
+                ? AlarmPreferences.getAlarm(this, newAlarmId) : null;
+        if ((type == null || type.trim().isEmpty()) && savedAlarm != null) type = savedAlarm.type;
+        if ((uri == null || uri.trim().isEmpty()) && savedAlarm != null) uri = savedAlarm.audioUri;
         final String selectedVoice = (voice != null && !voice.trim().isEmpty()) ? voice : "female_1";
 
-        boolean hasChosenAudioFile = ("file".equals(type) || "upload".equals(type)) && (uri != null && !uri.trim().isEmpty());
+        boolean hasChosenAudioFile = ("file".equalsIgnoreCase(type) || "upload".equalsIgnoreCase(type))
+                && (uri != null && !uri.trim().isEmpty());
 
         if (hasChosenAudioFile) {
             // ONLY if user explicitly chose an audio file to play
@@ -270,9 +272,14 @@ public class AlarmService extends Service {
             } catch (Exception e) {
                 Log.e("VOICE_CLOCK", "Failed to play chosen audio file", e);
             }
+        } else if ("upload".equalsIgnoreCase(type) || "file".equalsIgnoreCase(type)) {
+            Log.e("VOICE_CLOCK", "Audio mode alarm has no readable selected audio file: " + currentAlarmId);
         } else {
-            // Voice / TTS / Default alarm: speak directly with clean TTS without pre-roll chime/audio overlap
-            mediaPlayer = null;
+            // TTS mode (and task reminders) speak only; they never start a fallback sound.
+            if (mediaPlayer != null) {
+                try { mediaPlayer.release(); } catch (Exception ignored) {}
+                mediaPlayer = null;
+            }
 
             final String speakText =
                     (text == null || text.trim().isEmpty())
@@ -306,11 +313,11 @@ public class AlarmService extends Service {
         AppTtsManager ttsMgr = AppTtsManager.getInstance(this);
         ttsMgr.configureVoice(selectedVoice, speakText);
 
-        isTtsActive = true;
+        isTtsActive = false;
         // Duck background ringtone so spoken voice is clear and crisp
         if (mediaPlayer != null && isRinging) {
             try {
-                mediaPlayer.setVolume(currentVolume * 0.15f, currentVolume * 0.15f);
+                mediaPlayer.setVolume(currentVolume, currentVolume);
             } catch (Exception ignored) {}
         }
 
@@ -363,6 +370,7 @@ public class AlarmService extends Service {
     private synchronized void stopAlarm() {
         isRinging = false;
         isTtsActive = false;
+        currentAlarmId = null;
 
         if (autoSilenceRunnable != null) {
             silenceHandler.removeCallbacks(autoSilenceRunnable);
@@ -416,6 +424,7 @@ public class AlarmService extends Service {
         // Broadcast to close AlarmActivity if it's currently showing
         try {
             Intent dismissAct = new Intent("com.voiceclock.vc.ACTION_DISMISS_ALARM_ACTIVITY");
+            dismissAct.addFlags(Intent.FLAG_RECEIVER_FOREGROUND);
             dismissAct.setPackage(getPackageName());
             sendBroadcast(dismissAct);
         } catch (Exception ignored) {}
@@ -426,8 +435,26 @@ public class AlarmService extends Service {
 
     @Override
     public void onDestroy() {
+        if (activeInstance == this) {
+            activeInstance = null;
+        }
         stopAlarm();
         super.onDestroy();
+    }
+
+    public static void stopRinging(Context context) {
+        if (activeInstance != null) {
+            try {
+                activeInstance.stopAlarm();
+            } catch (Exception ignored) {}
+        }
+        if (context != null) {
+            try {
+                Intent stop = new Intent(context, AlarmService.class);
+                stop.setAction("STOP_ALARM");
+                context.stopService(stop);
+            } catch (Exception ignored) {}
+        }
     }
 
     @Override

@@ -22,12 +22,16 @@ public class AlarmPreferences {
     public static class SavedAlarm {
         public String id;
         public long triggerTime;
+        public long originalTriggerTime;
         public long snoozedUntil;
         public String label;
         public String type;
         public String text;
         public String voice;
+        public String audioUri;
+        public String snoozeMode;
         public long intervalMs;
+        public List<Integer> repeatDays = new ArrayList<>();
     }
 
     public static synchronized void saveAlarm(Context context, String id, long triggerTime, String label, String type, String text) {
@@ -39,6 +43,10 @@ public class AlarmPreferences {
     }
 
     public static synchronized void saveAlarm(Context context, String id, long triggerTime, String label, String type, String text, String voice, long intervalMs) {
+        saveAlarm(context, id, triggerTime, label, type, text, voice, intervalMs, null);
+    }
+
+    public static synchronized void saveAlarm(Context context, String id, long triggerTime, String label, String type, String text, String voice, long intervalMs, String audioUri) {
         if (context == null || id == null || id.trim().isEmpty()) return;
         try {
             SharedPreferences prefs = context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE);
@@ -46,9 +54,12 @@ public class AlarmPreferences {
             JSONArray arr = new JSONArray(jsonStr);
 
             JSONArray newArr = new JSONArray();
+            String existingAudioUri = null;
             for (int i = 0; i < arr.length(); i++) {
                 JSONObject obj = arr.getJSONObject(i);
-                if (!id.equals(obj.optString("id"))) {
+                if (id.equals(obj.optString("id"))) {
+                    existingAudioUri = obj.optString("audioUri", null);
+                } else {
                     newArr.put(obj);
                 }
             }
@@ -56,11 +67,20 @@ public class AlarmPreferences {
             JSONObject newObj = new JSONObject();
             newObj.put("id", id);
             newObj.put("triggerTime", triggerTime);
+            newObj.put("originalTriggerTime", triggerTime);
             newObj.put("label", label);
             newObj.put("type", type);
             newObj.put("text", text);
             newObj.put("voice", (voice != null && !voice.trim().isEmpty()) ? voice : "female_1");
             newObj.put("intervalMs", intervalMs);
+            newObj.put("repeatDays", new JSONArray());
+            String selectedAudioUri = audioUri;
+            if (selectedAudioUri == null && ("upload".equalsIgnoreCase(type) || "file".equalsIgnoreCase(type))) {
+                selectedAudioUri = existingAudioUri;
+            }
+            if (selectedAudioUri != null && !selectedAudioUri.trim().isEmpty()) {
+                newObj.put("audioUri", selectedAudioUri);
+            }
             newArr.put(newObj);
 
             // If this ID was previously marked as deleted, un-blacklist it now that user explicitly recreated it
@@ -77,7 +97,7 @@ public class AlarmPreferences {
             prefs.edit()
                     .putString(KEY_ALARMS, newArr.toString())
                     .putString(KEY_DELETED_ALARMS, newDelArr.toString())
-                    .apply();
+                    .commit();
         } catch (Exception e) {
             e.printStackTrace();
         }
@@ -94,8 +114,13 @@ public class AlarmPreferences {
             for (int i = 0; i < arr.length(); i++) {
                 JSONObject obj = arr.getJSONObject(i);
                 if (id.equals(obj.optString("id"))) {
-                    // Do NOT overwrite triggerTime! Preserve the original set time.
+                    // Snooze only changes the temporary deadline. Preserve both the current
+                    // scheduled occurrence and the user-entered original time.
+                    if (obj.optLong("originalTriggerTime", 0L) <= 0L) {
+                        obj.put("originalTriggerTime", obj.optLong("triggerTime", 0L));
+                    }
                     obj.put("snoozedUntil", newTriggerTime);
+                    obj.put("snoozedAt", System.currentTimeMillis());
                 }
                 newArr.put(obj);
             }
@@ -114,7 +139,77 @@ public class AlarmPreferences {
             prefs.edit()
                     .putString(KEY_ALARMS, newArr.toString())
                     .putString(KEY_DELETED_ALARMS, newDelArr.toString())
-                    .apply();
+                    .commit();
+        } catch (Exception e) {
+            e.printStackTrace();
+        }
+    }
+
+    public static synchronized void setAlarmSnoozeMode(Context context, String id, String snoozeMode) {
+        if (context == null || id == null || id.trim().isEmpty()) return;
+        String normalizedMode = "from_now".equalsIgnoreCase(snoozeMode) ? "from_now" : "scheduled";
+        try {
+            SharedPreferences prefs = context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE);
+            JSONArray alarms = new JSONArray(prefs.getString(KEY_ALARMS, "[]"));
+            boolean changed = false;
+            for (int i = 0; i < alarms.length(); i++) {
+                JSONObject alarm = alarms.getJSONObject(i);
+                if (id.equals(alarm.optString("id"))) {
+                    alarm.put("snoozeMode", normalizedMode);
+                    changed = true;
+                    break;
+                }
+            }
+            if (changed) prefs.edit().putString(KEY_ALARMS, alarms.toString()).commit();
+        } catch (Exception e) {
+            Log.w("VOICE_CLOCK", "Could not save snooze mode for " + id, e);
+        }
+    }
+
+    public static synchronized long getNextSnoozeTime(Context context, String id, long now, int defaultMinutes) {
+        SavedAlarm saved = getAlarm(context, id);
+        long interval = saved != null && saved.intervalMs > 0L
+                ? saved.intervalMs
+                : Math.max(1, defaultMinutes) * 60_000L;
+        if (saved != null && "from_now".equalsIgnoreCase(saved.snoozeMode)) return now + interval;
+
+        long anchor = saved != null && saved.triggerTime > 0L
+                ? saved.triggerTime
+                : (saved != null ? saved.originalTriggerTime : 0L);
+        if (anchor <= 0L) return now + interval;
+        long elapsed = now - anchor;
+        long steps = elapsed < 0L ? 1L : elapsed / interval + 1L;
+        long next = anchor + steps * interval;
+        if (saved != null && saved.repeatDays != null && !saved.repeatDays.isEmpty()) {
+            java.util.Calendar calendar = java.util.Calendar.getInstance();
+            while (true) {
+                calendar.setTimeInMillis(next);
+                int day = calendar.get(java.util.Calendar.DAY_OF_WEEK) - java.util.Calendar.SUNDAY;
+                if (saved.repeatDays.contains(day)) break;
+                next += interval;
+            }
+        }
+        return next;
+    }
+
+    public static synchronized void clearSnooze(Context context, String id) {
+        if (context == null || id == null || id.trim().isEmpty()) return;
+        try {
+            SharedPreferences prefs = context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE);
+            String jsonStr = prefs.getString(KEY_ALARMS, "[]");
+            JSONArray arr = new JSONArray(jsonStr);
+
+            JSONArray newArr = new JSONArray();
+            for (int i = 0; i < arr.length(); i++) {
+                JSONObject obj = arr.getJSONObject(i);
+                if (id.equals(obj.optString("id"))) {
+                    obj.remove("snoozedUntil");
+                }
+                newArr.put(obj);
+            }
+
+            prefs.edit().putString(KEY_ALARMS, newArr.toString()).commit();
+            Log.d("VOICE_CLOCK", "Cleared snooze state for alarm: " + id);
         } catch (Exception e) {
             e.printStackTrace();
         }
@@ -131,6 +226,9 @@ public class AlarmPreferences {
             for (int i = 0; i < arr.length(); i++) {
                 JSONObject obj = arr.getJSONObject(i);
                 if (id.equals(obj.optString("id"))) {
+                    if (obj.optLong("originalTriggerTime", 0L) <= 0L) {
+                        obj.put("originalTriggerTime", obj.optLong("triggerTime", 0L));
+                    }
                     obj.put("triggerTime", nextTriggerTime);
                     obj.remove("snoozedUntil");
                 }
@@ -151,10 +249,69 @@ public class AlarmPreferences {
             prefs.edit()
                     .putString(KEY_ALARMS, newArr.toString())
                     .putString(KEY_DELETED_ALARMS, newDelArr.toString())
-                    .apply();
+                    .commit();
         } catch (Exception e) {
             e.printStackTrace();
         }
+    }
+
+    public static synchronized long rescheduleNextTrigger(Context context, String alarmId) {
+        if (context == null || alarmId == null || alarmId.trim().isEmpty()) return 0L;
+        SavedAlarm sa = getAlarm(context, alarmId);
+        if (sa == null) return 0L;
+
+        long nextTrigger;
+        if (sa.intervalMs > 0) {
+            nextTrigger = System.currentTimeMillis() + sa.intervalMs;
+        } else if (sa.repeatDays == null || sa.repeatDays.isEmpty()) {
+            // A one-time alarm or task is complete after Dismiss. Do not turn it
+            // into a daily event by rescheduling it for tomorrow.
+            cancelAllAlarmIntents(context, alarmId);
+            permanentlyDeleteAlarm(context, alarmId);
+            AlarmNotificationHelper.cancelAlarmNotification(context, alarmId);
+            // Keep the one-shot completion event available if MainActivity is
+            // stopped while the full-screen alarm is being dismissed.
+            recordPendingAction(context, alarmId, "dismiss");
+            return 0L;
+        } else if (sa.repeatDays != null && !sa.repeatDays.isEmpty()) {
+            java.util.Calendar base = java.util.Calendar.getInstance();
+            long baseTime = sa.originalTriggerTime > 0L ? sa.originalTriggerTime : sa.triggerTime;
+            base.setTimeInMillis(baseTime > 0L ? baseTime : System.currentTimeMillis());
+            int hour = base.get(java.util.Calendar.HOUR_OF_DAY);
+            int minute = base.get(java.util.Calendar.MINUTE);
+            java.util.Calendar next = java.util.Calendar.getInstance();
+            next.set(java.util.Calendar.HOUR_OF_DAY, hour);
+            next.set(java.util.Calendar.MINUTE, minute);
+            next.set(java.util.Calendar.SECOND, 0);
+            next.set(java.util.Calendar.MILLISECOND, 0);
+            if (next.getTimeInMillis() <= System.currentTimeMillis() + 5000L) {
+                next.add(java.util.Calendar.DAY_OF_YEAR, 1);
+            }
+            for (int attempts = 0; attempts < 7; attempts++) {
+                int dayIndex = next.get(java.util.Calendar.DAY_OF_WEEK) - java.util.Calendar.SUNDAY;
+                if (sa.repeatDays.contains(dayIndex)) break;
+                next.add(java.util.Calendar.DAY_OF_YEAR, 1);
+            }
+            nextTrigger = next.getTimeInMillis();
+        } else {
+            java.util.Calendar cal = java.util.Calendar.getInstance();
+            cal.setTimeInMillis(sa.triggerTime > 0 ? sa.triggerTime : System.currentTimeMillis());
+            int h = cal.get(java.util.Calendar.HOUR_OF_DAY);
+            int m = cal.get(java.util.Calendar.MINUTE);
+            java.util.Calendar next = java.util.Calendar.getInstance();
+            next.set(java.util.Calendar.HOUR_OF_DAY, h);
+            next.set(java.util.Calendar.MINUTE, m);
+            next.set(java.util.Calendar.SECOND, 0);
+            next.set(java.util.Calendar.MILLISECOND, 0);
+            if (next.getTimeInMillis() <= System.currentTimeMillis() + 5000L) {
+                next.add(java.util.Calendar.DAY_OF_YEAR, 1);
+            }
+            nextTrigger = next.getTimeInMillis();
+        }
+        updateAlarmTrigger(context, alarmId, nextTrigger);
+        scheduleAlarmClock(context, alarmId, nextTrigger, sa.label, sa.type, sa.text, sa.voice, sa.intervalMs);
+        Log.d("VOICE_CLOCK", "rescheduleNextTrigger: Rescheduled alarm " + alarmId + " for timestamp: " + nextTrigger + " (intervalMs=" + sa.intervalMs + ")");
+        return nextTrigger;
     }
 
     public static synchronized void permanentlyDeleteAlarm(Context context, String id) {
@@ -195,7 +352,7 @@ public class AlarmPreferences {
                 editor.remove(KEY_PENDING_ACTION);
             }
 
-            editor.apply();
+            editor.commit();
             Log.d("VOICE_CLOCK", "Permanently deleted and blacklisted alarm: " + id);
         } catch (Exception e) {
             e.printStackTrace();
@@ -206,21 +363,25 @@ public class AlarmPreferences {
         permanentlyDeleteAlarm(context, id);
     }
 
-    public static synchronized boolean isAlarmActive(Context context, String id) {
+    public static synchronized boolean isAlarmPermanentlyDeleted(Context context, String id) {
         if (context == null || id == null || id.trim().isEmpty()) return false;
         try {
             SharedPreferences prefs = context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE);
-
-            // 1. Check if ID is in deleted blacklist
             String deletedJson = prefs.getString(KEY_DELETED_ALARMS, "[]");
             JSONArray delArr = new JSONArray(deletedJson);
             for (int i = 0; i < delArr.length(); i++) {
                 if (id.equals(delArr.optString(i))) {
-                    return false;
+                    return true;
                 }
             }
+        } catch (Exception ignored) {}
+        return false;
+    }
 
-            // 2. Check if ID exists in saved_alarms
+    public static synchronized boolean isAlarmActive(Context context, String id) {
+        if (context == null || id == null || id.trim().isEmpty()) return false;
+        try {
+            SharedPreferences prefs = context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE);
             String jsonStr = prefs.getString(KEY_ALARMS, "[]");
             JSONArray arr = new JSONArray(jsonStr);
             for (int i = 0; i < arr.length(); i++) {
@@ -241,13 +402,14 @@ public class AlarmPreferences {
             AlarmManager am = (AlarmManager) context.getSystemService(Context.ALARM_SERVICE);
             int reqCode = alarmId.hashCode();
 
-            int[] codes = new int[]{ reqCode, reqCode + 3000, reqCode + 2000, reqCode + 50000, 1001 };
+            int[] codes = new int[]{ reqCode, reqCode + 3000, reqCode + 2000, reqCode + 50000 };
             String[] actions = new String[]{
                     "com.voiceclock.vc.ACTION_ALARM_SHOW_" + alarmId,
                     "com.voiceclock.vc.ACTION_ALARM_TRIGGER_" + alarmId,
+                    "com.voiceclock.vc.ACTION_ALARM_PREWAKE_" + alarmId,
                     "com.voiceclock.vc.ACTION_SNOOZE_" + alarmId,
                     "com.voiceclock.vc.ACTION_ALARM_RING_" + alarmId,
-                    null
+                    "com.voiceclock.vc.ACTION_DISMISS_" + alarmId
             };
 
             if (am != null) {
@@ -316,13 +478,8 @@ public class AlarmPreferences {
             } catch (Exception ignored) {}
 
             // Stop AlarmService if it is currently ringing for this alarm
-            try {
-                Intent stop = new Intent(context, AlarmService.class);
-                stop.setAction("STOP_ALARM");
-                stop.putExtra("alarmId", alarmId);
-                context.startService(stop);
-                context.stopService(stop);
-            } catch (Exception ignored) {}
+            AlarmService.stopRinging(context);
+            AlarmWakeGuardService.cancel(alarmId);
 
             // Broadcast to dismiss AlarmActivity if currently visible
             try {
@@ -348,14 +505,42 @@ public class AlarmPreferences {
             String voice,
             long intervalMs
     ) {
+        scheduleAlarmClock(context, alarmId, triggerAtMillis, label, type, text, voice, intervalMs, false);
+    }
+
+    public static void scheduleSnoozedAlarm(
+            Context context, String alarmId, long triggerAtMillis, String label,
+            String type, String text, String voice, long intervalMs
+    ) {
+        // Snooze is an elapsed delay measured against the phone clock, independent of manual time.
+        scheduleAlarmClock(context, alarmId, triggerAtMillis, label, type, text, voice, intervalMs, true);
+    }
+
+    private static void scheduleAlarmClock(
+            Context context, String alarmId, long triggerAtMillis, String label,
+            String type, String text, String voice, long intervalMs, boolean physicalTime
+    ) {
         if (context == null || alarmId == null || alarmId.trim().isEmpty()) return;
         AlarmManager alarmManager = (AlarmManager) context.getSystemService(Context.ALARM_SERVICE);
         if (alarmManager == null) return;
 
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && !alarmManager.canScheduleExactAlarms()) {
+            Log.e("VOICE_CLOCK", "Exact alarm access denied; not downgrading " + alarmId + " to an inexact delivery");
+            return;
+        }
+
         long physicalTrigger = triggerAtMillis;
-        if (isManualTimeEnabled(context)) {
+        if (!physicalTime && isManualTimeEnabled(context)) {
             physicalTrigger -= getManualTimeOffset(context);
         }
+        // Start task delivery one second before the requested deadline. This
+        // small task-only lead is intended to absorb receiver/service startup
+        // latency while staying inside the user's two-second early tolerance.
+        long scheduledTrigger = physicalTrigger;
+        if ("task".equalsIgnoreCase(type)) {
+            scheduledTrigger = Math.max(System.currentTimeMillis(), physicalTrigger - 1000L);
+        }
+        cancelWakeGuard(context, alarmId);
 
         final String selectedVoice = (voice != null && !voice.trim().isEmpty()) ? voice : "female_1";
         int reqCode = alarmId.hashCode();
@@ -363,10 +548,15 @@ public class AlarmPreferences {
         Intent showIntent = new Intent(context, AlarmActivity.class);
         showIntent.setAction("com.voiceclock.vc.ACTION_ALARM_SHOW_" + alarmId);
         showIntent.putExtra("alarmId", alarmId);
+        showIntent.putExtra("triggerTime", physicalTrigger);
+        showIntent.putExtra("isSnoozedTrigger", physicalTime);
         showIntent.putExtra("label", label);
         showIntent.putExtra("type", type);
         showIntent.putExtra("text", text);
         showIntent.putExtra("voice", selectedVoice);
+        SavedAlarm savedAlarm = getAlarm(context, alarmId);
+        if (savedAlarm != null && savedAlarm.audioUri != null) showIntent.putExtra("uri", savedAlarm.audioUri);
+        if (savedAlarm != null) showIntent.putExtra("snoozeMode", savedAlarm.snoozeMode);
         showIntent.putExtra("mode", "task".equals(type) ? "task" : "alarm");
         showIntent.putExtra("intervalMs", intervalMs);
         showIntent.addFlags(
@@ -393,13 +583,18 @@ public class AlarmPreferences {
         );
 
         Intent broadcastIntent = new Intent(context, AlarmReceiver.class);
+        broadcastIntent.addFlags(Intent.FLAG_RECEIVER_FOREGROUND);
         broadcastIntent.setAction("com.voiceclock.vc.ACTION_ALARM_TRIGGER_" + alarmId);
         broadcastIntent.setPackage(context.getPackageName());
         broadcastIntent.putExtra("alarmId", alarmId);
+        broadcastIntent.putExtra("triggerTime", physicalTrigger);
+        broadcastIntent.putExtra("isSnoozedTrigger", physicalTime);
         broadcastIntent.putExtra("label", label);
         broadcastIntent.putExtra("type", type);
         broadcastIntent.putExtra("text", text);
         broadcastIntent.putExtra("voice", selectedVoice);
+        if (savedAlarm != null && savedAlarm.audioUri != null) broadcastIntent.putExtra("uri", savedAlarm.audioUri);
+        if (savedAlarm != null) broadcastIntent.putExtra("snoozeMode", savedAlarm.snoozeMode);
         broadcastIntent.putExtra("mode", "task".equals(type) ? "task" : "alarm");
         broadcastIntent.putExtra("intervalMs", intervalMs);
 
@@ -412,29 +607,135 @@ public class AlarmPreferences {
 
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-                AlarmManager.AlarmClockInfo clockInfo = new AlarmManager.AlarmClockInfo(physicalTrigger, showPi);
+                AlarmManager.AlarmClockInfo clockInfo = new AlarmManager.AlarmClockInfo(scheduledTrigger, showPi);
                 alarmManager.setAlarmClock(clockInfo, broadcastPi);
             } else {
-                alarmManager.setExact(AlarmManager.RTC_WAKEUP, physicalTrigger, broadcastPi);
+                alarmManager.setExact(AlarmManager.RTC_WAKEUP, scheduledTrigger, broadcastPi);
             }
+            Log.d("VOICE_CLOCK", "Successfully scheduled setAlarmClock for " + alarmId + " at " + scheduledTrigger
+                    + " (requested=" + physicalTrigger + ")");
         } catch (SecurityException se) {
+            Log.e("VOICE_CLOCK", "SecurityException during setAlarmClock for " + alarmId + ": ", se);
             try {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-                    alarmManager.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, physicalTrigger, broadcastPi);
+                    alarmManager.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, scheduledTrigger, broadcastPi);
                 } else {
-                    alarmManager.setExact(AlarmManager.RTC_WAKEUP, physicalTrigger, broadcastPi);
+                    alarmManager.setExact(AlarmManager.RTC_WAKEUP, scheduledTrigger, broadcastPi);
                 }
             } catch (Exception e1) {
-                try {
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-                        alarmManager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, physicalTrigger, broadcastPi);
-                    } else {
-                        alarmManager.set(AlarmManager.RTC_WAKEUP, physicalTrigger, broadcastPi);
-                    }
-                } catch (Exception e2) {
-                    alarmManager.set(AlarmManager.RTC_WAKEUP, physicalTrigger, broadcastPi);
-                }
+                Log.e("VOICE_CLOCK", "Exact alarm scheduling failed for " + alarmId + "; event remains saved for recovery", e1);
             }
+        }
+
+        // Start a short wake guard before the deadline. The ordinary alarm remains
+        // scheduled as a backup and continues to use the existing ring path.
+        Intent guardIntent = new Intent(context, AlarmReceiver.class);
+        guardIntent.addFlags(Intent.FLAG_RECEIVER_FOREGROUND);
+        guardIntent.setAction("com.voiceclock.vc.ACTION_ALARM_PREWAKE_" + alarmId);
+        guardIntent.setPackage(context.getPackageName());
+        guardIntent.putExtra("alarmId", alarmId);
+        guardIntent.putExtra("triggerTime", physicalTrigger);
+        guardIntent.putExtra("deliveryTime", scheduledTrigger);
+        guardIntent.putExtra("label", label);
+        guardIntent.putExtra("type", type);
+        guardIntent.putExtra("text", text);
+        guardIntent.putExtra("voice", selectedVoice);
+        guardIntent.putExtra("mode", "task".equals(type) ? "task" : "alarm");
+        guardIntent.putExtra("intervalMs", intervalMs);
+        PendingIntent guardPi = PendingIntent.getBroadcast(
+                context,
+                reqCode + 3000,
+                guardIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
+        );
+        long now = System.currentTimeMillis();
+        long guardTime = Math.max(now + 1000L, scheduledTrigger - AlarmWakeGuardService.PREWAKE_WINDOW_MS);
+        if (scheduledTrigger - now <= AlarmWakeGuardService.PREWAKE_WINDOW_MS
+                && AlarmWakeGuardService.arm(context, guardIntent)) {
+            AlarmManager oldAlarmManager = (AlarmManager) context.getSystemService(Context.ALARM_SERVICE);
+            if (oldAlarmManager != null) oldAlarmManager.cancel(guardPi);
+            guardPi.cancel();
+            Log.d("VOICE_CLOCK", "Started wake guard immediately for near-term alarm " + alarmId);
+            return;
+        }
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                alarmManager.setAlarmClock(new AlarmManager.AlarmClockInfo(guardTime, showPi), guardPi);
+            } else {
+                alarmManager.setExact(AlarmManager.RTC_WAKEUP, guardTime, guardPi);
+            }
+            Log.d("VOICE_CLOCK", "Scheduled wake guard for " + alarmId + " at " + guardTime
+                    + " before final deadline " + scheduledTrigger);
+        } catch (Exception e) {
+            Log.e("VOICE_CLOCK", "Wake guard scheduling failed for " + alarmId
+                    + "; primary exact alarm remains scheduled", e);
+        }
+    }
+
+    public static void cancelWakeGuard(Context context, String alarmId) {
+        if (context == null || alarmId == null || alarmId.trim().isEmpty()) return;
+        try {
+            Intent guardIntent = new Intent(context, AlarmReceiver.class);
+            guardIntent.setAction("com.voiceclock.vc.ACTION_ALARM_PREWAKE_" + alarmId);
+            PendingIntent guardPi = PendingIntent.getBroadcast(
+                    context, alarmId.hashCode() + 3000, guardIntent,
+                    PendingIntent.FLAG_NO_CREATE | PendingIntent.FLAG_IMMUTABLE
+            );
+            if (guardPi != null) {
+                AlarmManager am = (AlarmManager) context.getSystemService(Context.ALARM_SERVICE);
+                if (am != null) am.cancel(guardPi);
+                guardPi.cancel();
+            }
+        } catch (Exception e) {
+            Log.w("VOICE_CLOCK", "Could not cancel wake guard for " + alarmId, e);
+        }
+        AlarmWakeGuardService.cancel(alarmId);
+    }
+
+    public static void cancelPrimaryTrigger(Context context, String alarmId) {
+        if (context == null || alarmId == null || alarmId.trim().isEmpty()) return;
+        try {
+            Intent triggerIntent = new Intent(context, AlarmReceiver.class);
+            triggerIntent.setAction("com.voiceclock.vc.ACTION_ALARM_TRIGGER_" + alarmId);
+            triggerIntent.setPackage(context.getPackageName());
+            PendingIntent triggerPi = PendingIntent.getBroadcast(
+                    context, alarmId.hashCode(), triggerIntent,
+                    PendingIntent.FLAG_NO_CREATE | PendingIntent.FLAG_IMMUTABLE
+            );
+            if (triggerPi != null) {
+                AlarmManager am = (AlarmManager) context.getSystemService(Context.ALARM_SERVICE);
+                if (am != null) am.cancel(triggerPi);
+                triggerPi.cancel();
+            }
+        } catch (Exception e) {
+            Log.w("VOICE_CLOCK", "Could not cancel primary duplicate trigger for " + alarmId, e);
+        }
+    }
+
+    public static synchronized void setRepeatDays(Context context, String alarmId, String repeatDaysJson) {
+        if (context == null || alarmId == null || alarmId.trim().isEmpty()) return;
+        try {
+            JSONArray days = new JSONArray(repeatDaysJson == null || repeatDaysJson.trim().isEmpty()
+                    ? "[]" : repeatDaysJson);
+            JSONArray alarms = new JSONArray(context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
+                    .getString(KEY_ALARMS, "[]"));
+            boolean changed = false;
+            for (int i = 0; i < alarms.length(); i++) {
+                JSONObject alarm = alarms.getJSONObject(i);
+                if (!alarmId.equals(alarm.optString("id"))) continue;
+                alarm.put("repeatDays", days);
+                if (alarm.optLong("originalTriggerTime", 0L) <= 0L) {
+                    alarm.put("originalTriggerTime", alarm.optLong("triggerTime", 0L));
+                }
+                changed = true;
+                break;
+            }
+            if (changed) {
+                context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE).edit()
+                        .putString(KEY_ALARMS, alarms.toString()).commit();
+            }
+        } catch (Exception e) {
+            Log.w("VOICE_CLOCK", "Could not save repeat days for " + alarmId, e);
         }
     }
 
@@ -483,12 +784,24 @@ public class AlarmPreferences {
                 SavedAlarm a = new SavedAlarm();
                 a.id = obj.optString("id");
                 a.triggerTime = obj.optLong("triggerTime");
+                a.originalTriggerTime = obj.optLong("originalTriggerTime", a.triggerTime);
                 a.snoozedUntil = obj.optLong("snoozedUntil", 0);
                 a.label = obj.optString("label");
                 a.type = obj.optString("type");
                 a.text = obj.optString("text");
                 a.voice = obj.optString("voice", "female_1");
+                a.audioUri = obj.optString("audioUri", null);
+                a.snoozeMode = obj.optString("snoozeMode", "scheduled");
                 a.intervalMs = obj.optLong("intervalMs", 0);
+                JSONArray repeatDays = obj.optJSONArray("repeatDays");
+                if (repeatDays != null) {
+                    for (int dayIndex = 0; dayIndex < repeatDays.length(); dayIndex++) {
+                        int day = repeatDays.optInt(dayIndex, -1);
+                        if (day >= 0 && day <= 6 && !a.repeatDays.contains(day)) {
+                            a.repeatDays.add(day);
+                        }
+                    }
+                }
                 list.add(a);
             }
         } catch (Exception e) {
@@ -514,6 +827,7 @@ public class AlarmPreferences {
     private static final String KEY_ALARM_VOLUME = "alarm_volume";
     private static final String KEY_GRADUAL_VOLUME = "gradual_volume";
     private static final String KEY_TIMER_SOUND = "timer_sound";
+    private static final String KEY_RESTORE_ALARMS_AFTER_RESTART = "restore_alarms_after_restart";
     private static final String KEY_TIMEZONE_IANA = "timezone_iana";
     private static final String KEY_MANUAL_TIME_OFFSET = "manual_time_offset";
     private static final String KEY_MANUAL_TIME_ENABLED = "manual_time_enabled";
@@ -574,7 +888,7 @@ public class AlarmPreferences {
 
     public static synchronized boolean isTimerVibrate(Context context) {
         SharedPreferences prefs = context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE);
-        return prefs.getBoolean(KEY_TIMER_VIBRATE, false);
+        return prefs.getBoolean(KEY_TIMER_VIBRATE, true);
     }
 
     public static synchronized int getSnoozeDuration(Context context) {
@@ -600,6 +914,16 @@ public class AlarmPreferences {
     public static synchronized String getTimerSound(Context context) {
         SharedPreferences prefs = context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE);
         return prefs.getString(KEY_TIMER_SOUND, "Om Namo Bhagavate Vasudevaya _ Mahavatar Narsimha Ringtone Download - MobCup.Com.Co");
+    }
+
+    public static synchronized void setRestoreAlarmsAfterRestart(Context context, boolean enabled) {
+        context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
+                .edit().putBoolean(KEY_RESTORE_ALARMS_AFTER_RESTART, enabled).apply();
+    }
+
+    public static synchronized boolean shouldRestoreAlarmsAfterRestart(Context context) {
+        return context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
+                .getBoolean(KEY_RESTORE_ALARMS_AFTER_RESTART, true);
     }
 
     public static synchronized String getTimezoneIana(Context context) {
@@ -641,10 +965,41 @@ public class AlarmPreferences {
         if (context == null) return;
         try {
             SharedPreferences prefs = context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE);
-            prefs.edit().putBoolean("battery_optimization_allowed", allowed).apply();
+            prefs.edit()
+                    .putBoolean("battery_optimization_allowed", allowed)
+                    .putBoolean("battery_optimization_prompted", true)
+                    .apply();
         } catch (Exception e) {
             e.printStackTrace();
         }
+    }
+
+    public static synchronized boolean hasPromptedBatteryOptimization(Context context) {
+        if (context == null) return true;
+        SharedPreferences prefs = context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE);
+        // Older installs that already recorded an allowance have completed setup.
+        if (prefs.getBoolean("battery_optimization_prompted", false)
+                || prefs.getBoolean("battery_optimization_allowed", false)) return true;
+
+        // If this is an app update, do not show a first-install setup prompt again.
+        if (!prefs.contains("battery_optimization_prompted")) {
+            try {
+                android.content.pm.PackageInfo packageInfo = context.getPackageManager()
+                        .getPackageInfo(context.getPackageName(), 0);
+                if (packageInfo.lastUpdateTime > packageInfo.firstInstallTime) {
+                    markBatteryOptimizationPrompted(context);
+                    return true;
+                }
+            } catch (Exception ignored) {}
+        }
+        return false;
+    }
+
+    public static synchronized void markBatteryOptimizationPrompted(Context context) {
+        if (context == null) return;
+        context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE).edit()
+                .putBoolean("battery_optimization_prompted", true)
+                .apply();
     }
 
     public static synchronized void saveBrevoConfig(Context context, String apiKey, String senderEmail, String senderName) {

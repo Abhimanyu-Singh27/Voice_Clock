@@ -62,6 +62,53 @@ function initVoiceClockApp() {
     showPopup(msg);
   }
 
+  function showValidationError(msg) {
+    document.querySelector('.validation-backdrop')?.remove();
+    const isHi = userSettings?.appLanguage === 'hi';
+    const backdrop = document.createElement('div');
+    backdrop.className = 'validation-backdrop';
+    backdrop.setAttribute('role', 'alertdialog');
+    backdrop.setAttribute('aria-modal', 'true');
+    backdrop.setAttribute('aria-labelledby', 'validationDialogTitle');
+    backdrop.setAttribute('aria-describedby', 'validationDialogMessage');
+
+    const dialog = document.createElement('section');
+    dialog.className = 'validation-dialog';
+    const icon = document.createElement('div');
+    icon.className = 'validation-dialog-icon';
+    icon.setAttribute('aria-hidden', 'true');
+    icon.textContent = '!';
+    const title = document.createElement('h2');
+    title.className = 'validation-dialog-title';
+    title.id = 'validationDialogTitle';
+    title.textContent = isHi ? 'कृपया जानकारी जाँचें' : 'Please check the form';
+    const message = document.createElement('p');
+    message.className = 'validation-dialog-message';
+    message.id = 'validationDialogMessage';
+    message.textContent = msg;
+    const closeButton = document.createElement('button');
+    closeButton.className = 'validation-dialog-button';
+    closeButton.type = 'button';
+    closeButton.textContent = isHi ? 'ठीक है' : 'Okay';
+
+    const close = () => {
+      document.removeEventListener('keydown', onKeyDown);
+      backdrop.remove();
+    };
+    const onKeyDown = (event) => {
+      if (event.key === 'Escape') close();
+    };
+    closeButton.addEventListener('click', close);
+    backdrop.addEventListener('click', (event) => {
+      if (event.target === backdrop) close();
+    });
+    document.addEventListener('keydown', onKeyDown);
+    dialog.append(icon, title, message, closeButton);
+    backdrop.appendChild(dialog);
+    document.body.appendChild(backdrop);
+    closeButton.focus();
+  }
+
   // -------------------- AUDIO CONTEXT --------------------
   let audioCtx = null, audioUnlocked = false;
   function unlockAudio() {
@@ -105,7 +152,7 @@ function initVoiceClockApp() {
   function getCalculatedAppVersion() {
     const major = 1;
     const featureCount = Math.max(0, APP_FEATURE_REGISTRY.length - 1);
-    const bugFixPatch = 0; // Bug fixes modify patch
+    const bugFixPatch = 1; // Bug fixes modify patch
     return `${major}.${featureCount}.${bugFixPatch}`;
   }
 
@@ -145,7 +192,7 @@ function initVoiceClockApp() {
     powerOffRinging: true,
     startWeek: 'Sunday',
     timerSound: 'Om Namo Bhagavate Vasudevaya _ Mahavatar Narsimha Ringtone Download - MobCup.Com.Co',
-    timerVibrate: false,
+    timerVibrate: true,
     lightTheme: false
   };
 
@@ -158,15 +205,19 @@ function initVoiceClockApp() {
   if (userSettings.manualTimeEnabled === undefined) userSettings.manualTimeEnabled = false;
   if (!userSettings.volumeButtonsAction) userSettings.volumeButtonsAction = userSettings.buttonsAction || 'Remind me later';
   if (!userSettings.powerButtonAction) userSettings.powerButtonAction = 'Dismiss';
-  if (userSettings.timerVibrate === undefined) userSettings.timerVibrate = false;
+  if (userSettings.timerVibrate === undefined) userSettings.timerVibrate = true;
 
   function syncNativeHardwareSettings() {
     const snoozeMins = parseInt(userSettings.snoozeDuration || '10', 10) || 10;
-    const vol = parseInt(userSettings.alarmVolume, 10) || 80;
+    const parsedVolume = parseInt(userSettings.alarmVolume, 10);
+    const vol = Number.isFinite(parsedVolume) ? parsedVolume : 80;
     const manualOffset = parseInt(userSettings.manualTimeOffset, 10) || 0;
     const manualEnabled = !!userSettings.manualTimeEnabled;
 
     if (window.AndroidVoice) {
+      if (typeof window.AndroidVoice.setRestoreAlarmsAfterRestart === 'function') {
+        window.AndroidVoice.setRestoreAlarmsAfterRestart(userSettings.powerOffRinging !== false);
+      }
       if (typeof window.AndroidVoice.syncAllSettings === 'function') {
         window.AndroidVoice.syncAllSettings(
           userSettings.volumeButtonsAction || 'Remind me later',
@@ -206,8 +257,8 @@ function initVoiceClockApp() {
       tabLabelVoice: 'Voice',
       tabLabelStopwatch: 'Stopwatch',
 
-      brandTitle: 'Voice Clock',
-      alarmBrandTitle: 'Voice Clock',
+      brandTitle: 'VOICE Clock',
+      alarmBrandTitle: 'VOICE Clock',
       alarmFormTitle: 'Set Alarm',
       taskTabTitle: 'Tasks',
       taskFormTitle: 'Add Task',
@@ -235,6 +286,12 @@ function initVoiceClockApp() {
       alarmCustomMinutesPlaceholder: 'Minutes (Optional)',
       alarmRepeatDaysLabel: 'Repeat on days:',
       alarmRepeatDaysHint: 'Select days of the week',
+      alarmSnoozeModeLabel: 'How Snooze works',
+      editAlarmSnoozeModeLabel: 'How Snooze works',
+      taskSnoozeModeLabel: 'How Snooze works',
+      editTaskSnoozeModeLabel: 'How Snooze works',
+      snoozeModeScheduled: 'Exact scheduled time',
+      snoozeModeFromNow: 'Exact snooze time',
 
       taskTitlePlaceholder: 'Task Message',
       taskDatePlaceholder: 'Set Time and Date',
@@ -280,8 +337,8 @@ function initVoiceClockApp() {
       settingGradualVolLabel: 'Gradually increase volume',
       settingVolumeButtonsActionLabel: 'Volume buttons',
       settingPowerButtonActionLabel: 'Power button',
-      settingPowerOffLabel: 'Power-off alarm ringing',
-      settingPowerOffSub: 'After power-off, the device automatically powers on and rings',
+      settingPowerOffLabel: 'Restore alarms after restart',
+      settingPowerOffSub: 'Restore scheduled alarms when the phone restarts',
       settingStartWeekLabel: 'Start week on',
       settingTimerSoundLabel: 'Timer sound',
       settingTimerVibrateLabel: 'Timer vibrate',
@@ -461,8 +518,8 @@ function initVoiceClockApp() {
       tabLabelVoice: 'आवाज़',
       tabLabelStopwatch: 'स्टॉपवॉच',
 
-      brandTitle: 'वॉयस क्लॉक',
-      alarmBrandTitle: 'वॉयस क्लॉक',
+      brandTitle: 'VOICE Clock',
+      alarmBrandTitle: 'VOICE Clock',
       alarmFormTitle: 'अलार्म सेट करें',
       taskTabTitle: 'कार्य सूची',
       taskFormTitle: 'नया कार्य जोड़ें',
@@ -490,6 +547,12 @@ function initVoiceClockApp() {
       alarmCustomMinutesPlaceholder: 'मिनट (वैकल्पिक)',
       alarmRepeatDaysLabel: 'दोहराने के दिन:',
       alarmRepeatDaysHint: 'सप्ताह के दिन चुनें',
+      alarmSnoozeModeLabel: 'स्नूज़ कैसे काम करे',
+      editAlarmSnoozeModeLabel: 'स्नूज़ कैसे काम करे',
+      taskSnoozeModeLabel: 'स्नूज़ कैसे काम करे',
+      editTaskSnoozeModeLabel: 'स्नूज़ कैसे काम करे',
+      snoozeModeScheduled: 'निर्धारित समय पर',
+      snoozeModeFromNow: 'स्नूज़ दबाने के बाद से',
 
       taskTitlePlaceholder: 'कार्य का विवरण / नाम',
       taskDatePlaceholder: 'समय और दिनांक चुनें',
@@ -535,8 +598,8 @@ function initVoiceClockApp() {
       settingGradualVolLabel: 'आवाज़ धीरे-धीरे बढ़ाएं',
       settingVolumeButtonsActionLabel: 'वॉल्यूम बटन क्रिया',
       settingPowerButtonActionLabel: 'पावर बटन क्रिया',
-      settingPowerOffLabel: 'पावर-ऑफ अलार्म',
-      settingPowerOffSub: 'फोन बंद होने पर भी डिवाइस चालू होकर बजेगा',
+      settingPowerOffLabel: 'रीस्टार्ट के बाद अलार्म बहाल करें',
+      settingPowerOffSub: 'फ़ोन रीस्टार्ट होने पर निर्धारित अलार्म बहाल करें',
       settingStartWeekLabel: 'सप्ताह का पहला दिन',
       settingTimerSoundLabel: 'टाइमर रिंगटोन',
       settingTimerVibrateLabel: 'टाइमर कंपन',
@@ -1020,6 +1083,10 @@ function initVoiceClockApp() {
       'editAlarmRepeatDaysLabel',
       'taskRepeatDaysLabel',
       'editTaskRepeatDaysLabel',
+      'alarmSnoozeModeLabel',
+      'editAlarmSnoozeModeLabel',
+      'taskSnoozeModeLabel',
+      'editTaskSnoozeModeLabel',
       'alarmVoiceLabel',
       'editAlarmVoiceLabel',
       'taskVoiceLabel',
@@ -1103,6 +1170,14 @@ function initVoiceClockApp() {
       editTaskRepeatEl.options[4].text = dict.taskRepeat5h;
       editTaskRepeatEl.options[5].text = dict.taskRepeatCustom;
     }
+
+    ['alarmSnoozeMode', 'editAlarmSnoozeMode', 'taskSnoozeMode', 'editTaskSnoozeMode'].forEach(id => {
+      const select = $(id);
+      if (select?.options.length >= 2) {
+        select.options[0].text = dict.snoozeModeScheduled;
+        select.options[1].text = dict.snoozeModeFromNow;
+      }
+    });
 
     const voiceLangSelectEl = $('voiceLangSelect');
     if (voiceLangSelectEl) {
@@ -1387,13 +1462,13 @@ function initVoiceClockApp() {
     const dateVal = manualDateInput?.value;
     const timeVal = manualTimeInput?.value;
     if (!dateVal || !timeVal) {
-      alert(isHi ? 'कृपया मान्य तारीख और समय दर्ज करें' : 'Please enter valid date and time');
+      showValidationError(isHi ? 'कृपया मान्य तारीख और समय दर्ज करें' : 'Please enter valid date and time');
       return;
     }
     const dateParts = dateVal.split('-').map(Number);
     const timeParts = timeVal.split(':').map(Number);
     if (dateParts.length < 3) {
-      alert(isHi ? 'कृपया मान्य तारीख (YYYY-MM-DD) दर्ज करें' : 'Please enter valid date (YYYY-MM-DD)');
+      showValidationError(isHi ? 'कृपया मान्य तारीख (YYYY-MM-DD) दर्ज करें' : 'Please enter valid date (YYYY-MM-DD)');
       return;
     }
     const year = dateParts[0];
@@ -1405,7 +1480,7 @@ function initVoiceClockApp() {
 
     const targetDate = new Date(year, month, day, hours, mins, secs);
     if (isNaN(targetDate.getTime())) {
-      alert(isHi ? 'कृपया मान्य तारीख और समय दर्ज करें' : 'Please enter valid date and time');
+      showValidationError(isHi ? 'कृपया मान्य तारीख और समय दर्ज करें' : 'Please enter valid date and time');
       return;
     }
 
@@ -1710,7 +1785,7 @@ function initVoiceClockApp() {
       };
       $('settingSnoozeDurationSub').textContent = isHi ? (snoozeMapHi[sn] || sn) : sn;
     }
-    if ($('settingAlarmVolume')) $('settingAlarmVolume').value = userSettings.alarmVolume || 80;
+    if ($('settingAlarmVolume')) $('settingAlarmVolume').value = userSettings.alarmVolume ?? 80;
     if ($('settingGradualVolumeSub')) {
       const g = userSettings.gradualVolume || 'Off';
       const gradMapHi = {
@@ -1954,6 +2029,9 @@ function initVoiceClockApp() {
   $('settingPowerOffRinging')?.addEventListener('change', (e) => {
     userSettings.powerOffRinging = e.target.checked;
     saveSettings();
+    if (window.AndroidVoice?.setRestoreAlarmsAfterRestart) {
+      window.AndroidVoice.setRestoreAlarmsAfterRestart(e.target.checked);
+    }
   });
 
   // Start Week On Option Bar
@@ -2042,6 +2120,28 @@ function initVoiceClockApp() {
     return 0;
   }
 
+  const RELEASE_V1_1_1 = {
+    version: '1.1.1',
+    date: 'December 2026',
+    date_hi: 'दिसंबर 2026',
+    type: 'Feature & Reliability Update',
+    type_hi: 'फीचर और विश्वसनीयता अपडेट',
+    size: 'Native Build',
+    size_hi: 'मूल संस्करण',
+    changelog: [
+      'Choose whether snooze follows the exact press time or the next scheduled interval',
+      'Keep the next repeat time visible for repeating alarms and tasks',
+      'Keep uploaded alarm audio available to native playback',
+      'Casual alarms use weekday repetition without an interval selector'
+    ],
+    changelog_hi: [
+      'चुनें कि स्नूज़ दबाने के समय से गिना जाए या अगले निर्धारित अंतराल पर बजे',
+      'दोहराने वाले अलार्म और कार्य का अगला समय दिखाई देता रहे',
+      'अपलोड किया गया अलार्म ऑडियो चलाने के लिए उपलब्ध रहे',
+      'कैज़ुअल अलार्म में सप्ताह के दिन दोहराव है, अंतराल विकल्प नहीं'
+    ]
+  };
+
   const RELEASE_V1_1_0 = {
     version: '1.1.0',
     date: 'October 2026',
@@ -2105,15 +2205,18 @@ function initVoiceClockApp() {
     savedReleases = JSON.parse(localStorage.getItem('vc_release_history') || '[]');
   } catch {}
   if (!Array.isArray(savedReleases) || savedReleases.length === 0 || savedReleases.some(r => String(r.version).startsWith('2.')) || !savedReleases.some(r => r.version === '1.1.0')) {
-    savedReleases = [RELEASE_V1_1_0, DEFAULT_FOUNDATION_RELEASE];
+    savedReleases = [RELEASE_V1_1_1, RELEASE_V1_1_0, DEFAULT_FOUNDATION_RELEASE];
+    localStorage.setItem('vc_release_history', JSON.stringify(savedReleases));
+  } else if (!savedReleases.some(r => r.version === '1.1.1')) {
+    savedReleases.unshift(RELEASE_V1_1_1);
     localStorage.setItem('vc_release_history', JSON.stringify(savedReleases));
   }
   const APP_RELEASES = savedReleases;
 
   let savedVer = localStorage.getItem('vc_installed_version');
-  if (!savedVer || savedVer.startsWith('2.') || compareVersions(savedVer, '1.1.0') < 0) {
-    savedVer = '1.1.0';
-    localStorage.setItem('vc_installed_version', '1.1.0');
+  if (!savedVer || savedVer.startsWith('2.') || compareVersions(savedVer, '1.1.1') < 0) {
+    savedVer = '1.1.1';
+    localStorage.setItem('vc_installed_version', '1.1.1');
     localStorage.removeItem('vc_pending_update');
   }
   let installedVersion = savedVer;
@@ -3159,26 +3262,32 @@ function initVoiceClockApp() {
   function getNextOccurrenceForDays(targetH, targetM, repeatDays) {
     if (!repeatDays || repeatDays.length === 0) return null;
     const now = new Date();
+    const today = getTimeZoneDateParts(now);
     for (let offset = 0; offset <= 7; offset++) {
-      const candidate = new Date(now.getFullYear(), now.getMonth(), now.getDate() + offset, targetH, targetM, 0, 0);
-      if (repeatDays.includes(candidate.getDay())) {
+      const calendarDay = new Date(Date.UTC(today.year, today.month - 1, today.day + offset));
+      const candidate = dateAtHomeTimeZone(calendarDay.getUTCFullYear(), calendarDay.getUTCMonth() + 1, calendarDay.getUTCDate(), targetH, targetM);
+      if (repeatDays.includes(calendarDay.getUTCDay())) {
         if (candidate.getTime() > now.getTime() + 15000) {
           return candidate;
         }
       }
     }
-    return new Date(now.getFullYear(), now.getMonth(), now.getDate() + 7, targetH, targetM, 0, 0);
+    const fallbackDay = new Date(Date.UTC(today.year, today.month - 1, today.day + 7));
+    return dateAtHomeTimeZone(fallbackDay.getUTCFullYear(), fallbackDay.getUTCMonth() + 1, fallbackDay.getUTCDate(), targetH, targetM);
   }
 
   function advanceAlarmToNextRepeatDay(al) {
     if (!al.repeatDays || al.repeatDays.length === 0) return;
     const d = new Date(al.time);
-    const targetH = typeof al.baseH === 'number' ? al.baseH : d.getHours();
-    const targetM = typeof al.baseM === 'number' ? al.baseM : d.getMinutes();
+    const parts = getTimeZoneDateParts(d);
+    const targetH = typeof al.baseH === 'number' ? al.baseH : parts.hour;
+    const targetM = typeof al.baseM === 'number' ? al.baseM : parts.minute;
     const now = new Date();
+    const today = getTimeZoneDateParts(now);
     for (let offset = 1; offset <= 7; offset++) {
-      const candidate = new Date(now.getFullYear(), now.getMonth(), now.getDate() + offset, targetH, targetM, 0, 0);
-      if (al.repeatDays.includes(candidate.getDay())) {
+      const calendarDay = new Date(Date.UTC(today.year, today.month - 1, today.day + offset));
+      const candidate = dateAtHomeTimeZone(calendarDay.getUTCFullYear(), calendarDay.getUTCMonth() + 1, calendarDay.getUTCDate(), targetH, targetM);
+      if (al.repeatDays.includes(calendarDay.getUTCDay())) {
         al.time = candidate;
         al.enabled = true;
         al.ringing = false;
@@ -3186,7 +3295,8 @@ function initVoiceClockApp() {
         return candidate;
       }
     }
-    const fallback = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 7, targetH, targetM, 0, 0);
+    const fallbackDay = new Date(Date.UTC(today.year, today.month - 1, today.day + 7));
+    const fallback = dateAtHomeTimeZone(fallbackDay.getUTCFullYear(), fallbackDay.getUTCMonth() + 1, fallbackDay.getUTCDate(), targetH, targetM);
     al.time = fallback;
     al.enabled = true;
     al.ringing = false;
@@ -3197,12 +3307,15 @@ function initVoiceClockApp() {
   function advanceTaskToNextRepeatDay(t) {
     if (!t.repeatDays || t.repeatDays.length === 0) return;
     const d = new Date(t.time);
-    const targetH = typeof t.baseH === 'number' ? t.baseH : d.getHours();
-    const targetM = typeof t.baseM === 'number' ? t.baseM : d.getMinutes();
+    const parts = getTimeZoneDateParts(d);
+    const targetH = typeof t.baseH === 'number' ? t.baseH : parts.hour;
+    const targetM = typeof t.baseM === 'number' ? t.baseM : parts.minute;
     const now = new Date();
+    const today = getTimeZoneDateParts(now);
     for (let offset = 1; offset <= 7; offset++) {
-      const candidate = new Date(now.getFullYear(), now.getMonth(), now.getDate() + offset, targetH, targetM, 0, 0);
-      if (t.repeatDays.includes(candidate.getDay())) {
+      const calendarDay = new Date(Date.UTC(today.year, today.month - 1, today.day + offset));
+      const candidate = dateAtHomeTimeZone(calendarDay.getUTCFullYear(), calendarDay.getUTCMonth() + 1, calendarDay.getUTCDate(), targetH, targetM);
+      if (t.repeatDays.includes(calendarDay.getUTCDay())) {
         t.time = candidate;
         t.enabled = true;
         t.ringing = false;
@@ -3210,7 +3323,8 @@ function initVoiceClockApp() {
         return candidate;
       }
     }
-    const fallback = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 7, targetH, targetM, 0, 0);
+    const fallbackDay = new Date(Date.UTC(today.year, today.month - 1, today.day + 7));
+    const fallback = dateAtHomeTimeZone(fallbackDay.getUTCFullYear(), fallbackDay.getUTCMonth() + 1, fallbackDay.getUTCDate(), targetH, targetM);
     t.time = fallback;
     t.enabled = true;
     t.ringing = false;
@@ -3218,15 +3332,79 @@ function initVoiceClockApp() {
     return fallback;
   }
 
+  function getConfiguredRepeatIntervalMs(item) {
+    if (!item || !item.repeat || item.repeat === 'once' || item.repeat === 'days') return 0;
+    const mapping = { '1 min': 60000, '5 min': 300000, '10 min': 600000, '1 hr': 3600000, '5 hr': 18000000 };
+    return item.intervalMs > 0 ? item.intervalMs : (mapping[item.repeat] || 60000);
+  }
+
+  function getSnoozeDurationMinutes(item) {
+    const repeatIntervalMs = getConfiguredRepeatIntervalMs(item);
+    return repeatIntervalMs > 0
+      ? Math.max(1, Math.round(repeatIntervalMs / 60000))
+      : (parseInt(userSettings.snoozeDuration || '10', 10) || 10);
+  }
+
+  function getSnoozeTargetTime(item, snoozedAt = Date.now()) {
+    const durationMs = getSnoozeDurationMinutes(item) * 60000;
+    if (item?.snoozeMode === 'from_now') return snoozedAt + durationMs;
+
+    const scheduledTime = item?.time instanceof Date ? item.time.getTime() : new Date(item?.time).getTime();
+    if (!Number.isFinite(scheduledTime)) return snoozedAt + durationMs;
+    if (snoozedAt < scheduledTime) return scheduledTime + durationMs;
+    let nextTime = scheduledTime + (Math.floor((snoozedAt - scheduledTime) / durationMs) + 1) * durationMs;
+    const repeatDays = Array.isArray(item.repeatDays) ? item.repeatDays : [];
+    while (repeatDays.length && !repeatDays.includes(new Date(nextTime).getDay())) nextTime += durationMs;
+    return nextTime;
+  }
+
+  function getNextIntervalRepeatAt(item, fromTime = Date.now()) {
+    const interval = getConfiguredRepeatIntervalMs(item);
+    if (!interval) return null;
+    let nextTime = fromTime + interval;
+    const repeatDays = Array.isArray(item.repeatDays) ? item.repeatDays : [];
+    while (repeatDays.length && !repeatDays.includes(new Date(nextTime).getDay())) nextTime += 24 * 60 * 60 * 1000;
+    return nextTime;
+  }
+
   function toDatetimeLocalValue(dateObj) {
-    const d = new Date(dateObj);
-    if (isNaN(d.getTime())) return '';
-    const Y = d.getFullYear();
-    const M = String(d.getMonth() + 1).padStart(2, '0');
-    const D = String(d.getDate()).padStart(2, '0');
-    const H = String(d.getHours()).padStart(2, '0');
-    const Min = String(d.getMinutes()).padStart(2, '0');
-    return `${Y}-${M}-${D}T${H}:${Min}`;
+    const p = getTimeZoneDateParts(new Date(dateObj));
+    return `${p.year}-${String(p.month).padStart(2, '0')}-${String(p.day).padStart(2, '0')}T${String(p.hour).padStart(2, '0')}:${String(p.minute).padStart(2, '0')}`;
+  }
+
+  function getTimeZoneDateParts(dateObj) {
+    const parts = new Intl.DateTimeFormat('en-CA', {
+      timeZone: userSettings.timezoneIana || 'Asia/Kolkata',
+      year: 'numeric', month: '2-digit', day: '2-digit',
+      hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23'
+    }).formatToParts(dateObj);
+    const values = Object.fromEntries(parts.map(part => [part.type, part.value]));
+    return { year: +values.year, month: +values.month, day: +values.day, hour: +values.hour, minute: +values.minute, second: +values.second };
+  }
+
+  function dateAtHomeTimeZone(year, month, day, hour, minute) {
+    const desiredUtc = Date.UTC(year, month - 1, day, hour, minute, 0, 0);
+    let timestamp = desiredUtc;
+    for (let attempt = 0; attempt < 4; attempt++) {
+      const p = getTimeZoneDateParts(new Date(timestamp));
+      const representedUtc = Date.UTC(p.year, p.month - 1, p.day, p.hour, p.minute, p.second, 0);
+      const difference = desiredUtc - representedUtc;
+      if (difference === 0) break;
+      timestamp += difference;
+    }
+    return new Date(timestamp);
+  }
+
+  function dateFromHomeTimeZoneInput(value) {
+    const match = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})/.exec(value || '');
+    if (!match) return new Date(NaN);
+    return dateAtHomeTimeZone(+match[1], +match[2], +match[3], +match[4], +match[5]);
+  }
+
+  function advanceHomeDateByOneDay(dateObj) {
+    const parts = getTimeZoneDateParts(dateObj);
+    const tomorrow = new Date(Date.UTC(parts.year, parts.month - 1, parts.day + 1));
+    return dateAtHomeTimeZone(tomorrow.getUTCFullYear(), tomorrow.getUTCMonth() + 1, tomorrow.getUTCDate(), parts.hour, parts.minute);
   }
 
   // -------------------- FORM RESET UTILITIES --------------------
@@ -3235,8 +3413,9 @@ function initVoiceClockApp() {
     if (dtInput) {
       dtInput.value = '';
       const ph = dtInput.parentElement?.querySelector('.fake-placeholder');
-      if (ph) ph.style.display = 'block';
+      setDateFieldPlaceholder(dtInput, ph);
     }
+    if ($('alarmCasualTime')) $('alarmCasualTime').value = '';
     if ($('alarmName')) $('alarmName').value = '';
     if ($('ttsText')) $('ttsText').value = '';
     if ($('alarmVoice')) $('alarmVoice').value = 'female_1';
@@ -3245,6 +3424,7 @@ function initVoiceClockApp() {
     if ($('alarmCustomMinutes')) $('alarmCustomMinutes').value = '';
     if ($('alarmCustomBox')) $('alarmCustomBox').style.display = 'none';
     if ($('mode')) $('mode').value = 'tts';
+    if ($('alarmSnoozeMode')) $('alarmSnoozeMode').value = 'scheduled';
     if ($('uploadTune')) {
       $('uploadTune').value = '';
       $('uploadTune').style.display = 'none';
@@ -3252,6 +3432,7 @@ function initVoiceClockApp() {
     uploadedAudioBase64 = null;
     setSelectedDays('alarmDayPills', []);
     updateDayPillHint('alarmDayPills');
+    setAlarmCreationMode('casual', false);
   }
 
   function resetTaskForm() {
@@ -3261,9 +3442,10 @@ function initVoiceClockApp() {
     if (tTimeInput) {
       tTimeInput.value = '';
       const ph = tTimeInput.parentElement?.querySelector('.fake-placeholder');
-      if (ph) ph.style.display = 'block';
+      setDateFieldPlaceholder(tTimeInput, ph);
     }
     if ($('taskRepeat')) $('taskRepeat').value = 'once';
+    if ($('taskSnoozeMode')) $('taskSnoozeMode').value = 'scheduled';
     if ($('customHours')) $('customHours').value = '';
     if ($('customMinutes')) $('customMinutes').value = '';
     if ($('customIntervalBox')) $('customIntervalBox').style.display = 'none';
@@ -3276,6 +3458,59 @@ function initVoiceClockApp() {
   const alarmFormView = $('alarmFormView');
   const openAddAlarmBtn = $('openAddAlarmBtn');
   const backFromAlarmFormBtn = $('backFromAlarmFormBtn');
+  const alarmFormModeRoot = $('alarmFormView');
+  const alarmFormFields = $('alarmFormFields');
+  const alarmCasualModeBtn = $('alarmCasualModeBtn');
+  const alarmAdvancedModeBtn = $('alarmAdvancedModeBtn');
+  const alarmCasualTimeWrap = $('alarmCasualTimeWrap');
+  const alarmAdvancedDateWrap = $('alarmAdvancedDateWrap');
+  const alarmAdvancedRepeatControls = $('alarmAdvancedRepeatControls');
+  let alarmCreationMode = 'casual';
+
+  function setAlarmCreationMode(mode, animate = true) {
+    const nextMode = mode === 'advanced' ? 'advanced' : 'casual';
+    const previousMode = alarmCreationMode;
+    if (previousMode !== nextMode && nextMode === 'casual') {
+      const dateValue = $('alarmDate')?.value;
+      if (dateValue && !$('alarmCasualTime')?.value) {
+        const selectedDate = dateFromHomeTimeZoneInput(dateValue);
+        if (!Number.isNaN(selectedDate.getTime())) {
+          const parts = getTimeZoneDateParts(selectedDate);
+          $('alarmCasualTime').value = `${String(parts.hour).padStart(2, '0')}:${String(parts.minute).padStart(2, '0')}`;
+        }
+      }
+    } else if (previousMode !== nextMode && nextMode === 'advanced') {
+      const timeValue = $('alarmCasualTime')?.value;
+      if (timeValue && !$('alarmDate')?.value) {
+        const [hour, minute] = timeValue.split(':').map(Number);
+        const today = getTimeZoneDateParts(new Date());
+        const dateValue = dateAtHomeTimeZone(today.year, today.month, today.day, hour, minute);
+        $('alarmDate').value = toDatetimeLocalValue(dateValue);
+        setDateFieldPlaceholder($('alarmDate'), $('alarmDatePlaceholder'));
+      }
+    }
+
+    alarmCreationMode = nextMode;
+    if (alarmFormModeRoot) alarmFormModeRoot.dataset.alarmMode = nextMode;
+    alarmCasualModeBtn?.classList.toggle('active', nextMode === 'casual');
+    alarmAdvancedModeBtn?.classList.toggle('active', nextMode === 'advanced');
+    alarmCasualModeBtn?.setAttribute('aria-selected', String(nextMode === 'casual'));
+    alarmAdvancedModeBtn?.setAttribute('aria-selected', String(nextMode === 'advanced'));
+    alarmCasualTimeWrap?.classList.toggle('hidden', nextMode !== 'casual');
+    alarmAdvancedDateWrap?.classList.toggle('hidden', nextMode !== 'advanced');
+    alarmAdvancedRepeatControls?.classList.toggle('hidden', nextMode !== 'advanced');
+
+    if (animate && previousMode !== nextMode && alarmFormFields) {
+      alarmFormFields.classList.remove('mode-slide-from-left', 'mode-slide-from-right');
+      void alarmFormFields.offsetWidth;
+      alarmFormFields.classList.add(nextMode === 'advanced' ? 'mode-slide-from-right' : 'mode-slide-from-left');
+      window.setTimeout(() => alarmFormFields.classList.remove('mode-slide-from-left', 'mode-slide-from-right'), 260);
+    }
+  }
+
+  alarmCasualModeBtn?.addEventListener('click', () => setAlarmCreationMode('casual'));
+  alarmAdvancedModeBtn?.addEventListener('click', () => setAlarmCreationMode('advanced'));
+  setAlarmCreationMode('casual', false);
 
   openAddAlarmBtn?.addEventListener('click', () => {
     resetAlarmForm();
@@ -3347,11 +3582,27 @@ function initVoiceClockApp() {
     if (isNaN(a.time.getTime())) a.time = new Date();
     if (a.enabled === undefined) a.enabled = true;
     if (!a.voice) a.voice = 'female_1';
+    if (!a.snoozeMode) a.snoozeMode = 'scheduled';
   });
+  alarms.forEach(syncNativeRepeatDays);
 
   function saveAlarms() {
     alarms.forEach(a => { if (a && a.id) unmarkIdAsDeleted(a.id); });
     localStorage.setItem("alarms", JSON.stringify(alarms));
+  }
+
+  function syncNativeRepeatDays(item) {
+    if (!item?.id || !window.AndroidVoice) return;
+    try {
+      if (typeof window.AndroidVoice.setAlarmRepeatDays === 'function') {
+        window.AndroidVoice.setAlarmRepeatDays(item.id, JSON.stringify(Array.isArray(item.repeatDays) ? item.repeatDays : []));
+      }
+      if (typeof window.AndroidVoice.setAlarmSnoozeMode === 'function') {
+        window.AndroidVoice.setAlarmSnoozeMode(item.id, item.snoozeMode || 'scheduled');
+      }
+    } catch (e) {
+      console.warn('Unable to sync repeat days for ' + item.id, e);
+    }
   }
 
   function permanentlyDeleteAlarmItem(id) {
@@ -3424,44 +3675,70 @@ function initVoiceClockApp() {
 
   setAlarmBtn?.addEventListener('click', () => {
     const isHi = userSettings.appLanguage === 'hi';
-    const dtInput = $('alarmDate');
-    if (!dtInput || !dtInput.value) {
-      alert(isHi ? 'कृपया समय और तारीख चुनें' : 'Please select date and time');
+    if (modeSelect?.value === 'upload' && !uploadedAudioBase64) {
+      showValidationError(isHi ? 'कृपया पहले ऑडियो फ़ाइल चुनें' : 'Please choose an audio file first');
       return;
     }
-    let dt = new Date(dtInput.value);
-    const now = new Date();
-
     const selectedDays = getSelectedDays('alarmDayPills');
-    const rep = alarmRepeat?.value || 'once';
+    const isCasual = alarmCreationMode === 'casual';
+    const now = new Date();
+    let dt;
+    let rep = 'once';
+    let intervalMs = null;
+
+    if (isCasual) {
+      const timeValue = $('alarmCasualTime')?.value || '';
+      const match = /^(\d{2}):(\d{2})$/.exec(timeValue);
+      if (!match) {
+        showValidationError(isHi ? 'कृपया समय चुनें' : 'Please select an alarm time');
+        return;
+      }
+      const hour = Number(match[1]);
+      const minute = Number(match[2]);
+      const today = getTimeZoneDateParts(now);
+      dt = dateAtHomeTimeZone(today.year, today.month, today.day, hour, minute);
+      if (selectedDays.length > 0) {
+        dt = getNextOccurrenceForDays(hour, minute, selectedDays) || dt;
+      } else if (dt <= now) {
+        dt = advanceHomeDateByOneDay(dt);
+      }
+    } else {
+      const dtInput = $('alarmDate');
+      if (!dtInput || !dtInput.value) {
+        showValidationError(isHi ? 'कृपया समय और तारीख चुनें' : 'Please select date and time');
+        return;
+      }
+      dt = dateFromHomeTimeZoneInput(dtInput.value);
+      rep = alarmRepeat?.value || 'once';
+      const customH = parseInt($('alarmCustomHours')?.value || 0, 10);
+      const customM = parseInt($('alarmCustomMinutes')?.value || 0, 10);
+      if (rep === 'custom') {
+        intervalMs = (customH * 3600000) + (customM * 60000);
+        if (!intervalMs || intervalMs <= 0) intervalMs = 60000;
+      } else {
+        const mapping = {
+          '1 min': 60000,
+          '10 min': 600000,
+          '1 hr': 3600000,
+          '5 hr': 18000000
+        };
+        if (mapping[rep]) intervalMs = mapping[rep];
+      }
+    }
+
     const alarmLabel = $('alarmName')?.value.trim() || (isHi ? 'अलार्म' : 'Alarm');
     const messageText = $('ttsText')?.value.trim() || alarmLabel;
     const chosenVoice = $('alarmVoice')?.value || 'female_1';
 
-    const customH = parseInt($('alarmCustomHours')?.value || 0, 10);
-    const customM = parseInt($('alarmCustomMinutes')?.value || 0, 10);
-    let intervalMs = null;
-    if (rep === 'custom') {
-      intervalMs = (customH * 3600000) + (customM * 60000);
-      if (!intervalMs || intervalMs <= 0) intervalMs = 60000;
-    } else {
-      const mapping = {
-        '1 min': 60000,
-        '10 min': 600000,
-        '1 hr': 3600000,
-        '5 hr': 18000000
-      };
-      if (mapping[rep]) intervalMs = mapping[rep];
-    }
+    const scheduledParts = getTimeZoneDateParts(dt);
+    const baseH = scheduledParts.hour;
+    const baseM = scheduledParts.minute;
 
-    const baseH = dt.getHours();
-    const baseM = dt.getMinutes();
-
-    if (selectedDays.length > 0) {
+    if (!isCasual && selectedDays.length > 0) {
       const nextOccur = getNextOccurrenceForDays(baseH, baseM, selectedDays);
       if (nextOccur) dt = nextOccur;
-    } else if (dt <= now) {
-      dt.setDate(dt.getDate() + 1);
+    } else if (!isCasual && dt <= now) {
+      dt = advanceHomeDateByOneDay(dt);
     }
 
     const al = {
@@ -3469,6 +3746,8 @@ function initVoiceClockApp() {
       time: dt,
       baseH: baseH,
       baseM: baseM,
+      creationMode: isCasual ? 'casual' : 'advanced',
+      snoozeMode: $('alarmSnoozeMode')?.value || 'scheduled',
       label: alarmLabel,
       message: messageText,
       repeat: rep,
@@ -3485,6 +3764,7 @@ function initVoiceClockApp() {
       audioObj: null
     };
 
+    unmarkIdAsDeleted(al.id);
     alarms.push(al);
     saveAlarms();
 
@@ -3496,9 +3776,11 @@ function initVoiceClockApp() {
         al.mode,
         al.ttsText,
         al.voice,
-        al.intervalMs || 0
+        al.intervalMs || 0,
+        al.mode === 'upload' ? (al.audioData || '') : ''
       );
     }
+    syncNativeRepeatDays(al);
 
     // Reset inputs completely
     resetAlarmForm();
@@ -3513,12 +3795,8 @@ function initVoiceClockApp() {
   });
 
   function formatAlarmTimeString(dateObj) {
-    const d = new Date(dateObj);
-    let hours = d.getHours();
-    let minutes = d.getMinutes();
-    const strH = hours < 10 ? '0' + hours : '' + hours;
-    const strM = minutes < 10 ? '0' + minutes : '' + minutes;
-    return `${strH}:${strM}`;
+    const p = getTimeZoneDateParts(new Date(dateObj));
+    return `${String(p.hour).padStart(2, '0')}:${String(p.minute).padStart(2, '0')}`;
   }
 
   function formatIntervalSummary(rep, intervalMs, isHi) {
@@ -3589,8 +3867,10 @@ function initVoiceClockApp() {
       const card = document.createElement('div');
       card.className = `alarm-item-card ${al.enabled === false ? 'disabled' : ''}`;
       const timeStr = formatAlarmTimeString(al.time);
-      const isSnoozed = al.snoozedUntil && al.snoozedUntil > Date.now();
-      const snoozeBadge = isSnoozed ? `<span class="snooze-badge">💤 ${isHi ? 'स्नूज़' : 'Snoozed'} ${formatAlarmTimeString(al.snoozedUntil)}</span>` : '';
+      const snoozeUntil = al.snoozedUntil > Date.now()
+        ? al.snoozedUntil
+        : (al.enabled !== false && al.nextRepeatAt > Date.now() ? al.nextRepeatAt : null);
+      const snoozeBadge = snoozeUntil ? `<span class="snooze-badge">💤 ${isHi ? 'स्नूज़' : 'Snoozed'} ${formatAlarmTimeString(snoozeUntil)}</span>` : '';
       const subStr = (al.label && al.label !== 'Alarm' ? `${al.label} • ` : '') + getAlarmSubtitle(al);
 
       card.innerHTML = `
@@ -3638,7 +3918,8 @@ function initVoiceClockApp() {
           // If enabled, ensure future trigger
           if (al.repeatDays && al.repeatDays.length > 0) {
             const d = new Date(al.time);
-            al.time = getNextOccurrenceForDays(d.getHours(), d.getMinutes(), al.repeatDays);
+            const parts = getTimeZoneDateParts(d);
+            al.time = getNextOccurrenceForDays(parts.hour, parts.minute, al.repeatDays);
           } else if (new Date(al.time).getTime() <= Date.now()) {
             let next = new Date(al.time);
             while (next.getTime() <= Date.now()) {
@@ -3649,6 +3930,7 @@ function initVoiceClockApp() {
           if (window.AndroidVoice && window.AndroidVoice.scheduleAlarm) {
             window.AndroidVoice.scheduleAlarm(al.id, al.time.getTime(), al.label, al.mode, al.ttsText, al.voice || 'female_1', al.intervalMs || 0);
           }
+          syncNativeRepeatDays(al);
         }
         saveAlarms();
         renderAlarms();
@@ -3675,6 +3957,15 @@ function initVoiceClockApp() {
   let currentEditingAlarmId = null;
   let editUploadedAudioBase64 = null;
 
+  function isCasualAlarmRecord(al) {
+    if (al?.creationMode) return al.creationMode === 'casual';
+    // Older casual alarms did not persist their creation mode. A weekday-only
+    // repeat has no interval repetition, so treat it as the legacy casual form.
+    const hasDays = Array.isArray(al?.repeatDays) && al.repeatDays.length > 0;
+    const hasInterval = al?.repeat && al.repeat !== 'once' && al.repeat !== 'days';
+    return hasDays && !hasInterval;
+  }
+
   function openEditAlarm(id) {
     const al = alarms.find(a => a.id === id);
     if (!al) return;
@@ -3685,12 +3976,16 @@ function initVoiceClockApp() {
     const editDatePh = $('editAlarmDatePlaceholder');
     if (editDateInput) {
       editDateInput.value = toDatetimeLocalValue(al.time);
-      if (editDatePh) editDatePh.style.display = editDateInput.value ? 'none' : 'block';
+      setDateFieldPlaceholder(editDateInput, editDatePh);
     }
 
     if ($('editAlarmName')) $('editAlarmName').value = al.label || '';
     if ($('editTtsText')) $('editTtsText').value = al.ttsText || al.message || '';
     if ($('editAlarmVoice')) $('editAlarmVoice').value = al.voice || 'female_1';
+
+    const isCasualAlarm = isCasualAlarmRecord(al);
+    $('editAlarmAdvancedRepeatControls')?.classList.toggle('hidden', isCasualAlarm);
+    if ($('editAlarmSnoozeMode')) $('editAlarmSnoozeMode').value = al.snoozeMode || 'scheduled';
 
     const repSelect = $('editAlarmRepeat');
     if (repSelect) {
@@ -3751,7 +4046,7 @@ function initVoiceClockApp() {
 
   $('editAlarmDate')?.addEventListener('input', (e) => {
     const ph = $('editAlarmDatePlaceholder');
-    if (ph) ph.style.display = e.target.value ? 'none' : 'block';
+    setDateFieldPlaceholder(e.target, ph);
   });
 
   $('backFromAlarmEditBtn')?.addEventListener('click', () => {
@@ -3775,28 +4070,33 @@ function initVoiceClockApp() {
     if (!currentEditingAlarmId) return;
     const al = alarms.find(a => a.id === currentEditingAlarmId);
     if (!al) return;
+    if ($('editMode')?.value === 'upload' && !editUploadedAudioBase64) {
+      showValidationError(userSettings.appLanguage === 'hi' ? 'कृपया पहले ऑडियो फ़ाइल चुनें' : 'Please choose an audio file first');
+      return;
+    }
 
     const isHi = userSettings.appLanguage === 'hi';
     const dtInput = $('editAlarmDate');
     if (!dtInput || !dtInput.value) {
-      alert(isHi ? 'कृपया समय और तारीख चुनें' : 'Please select date and time');
+      showValidationError(isHi ? 'कृपया समय और तारीख चुनें' : 'Please select date and time');
       return;
     }
-    let dt = new Date(dtInput.value);
+    let dt = dateFromHomeTimeZoneInput(dtInput.value);
 
     const selectedDays = getSelectedDays('editAlarmDayPills');
-    const rep = $('editAlarmRepeat')?.value || 'once';
+    const isCasualAlarm = isCasualAlarmRecord(al);
+    const rep = isCasualAlarm ? 'once' : ($('editAlarmRepeat')?.value || 'once');
     const label = $('editAlarmName')?.value.trim() || (isHi ? 'अलार्म' : 'Alarm');
     const msg = $('editTtsText')?.value.trim() || label;
     const chosenVoice = $('editAlarmVoice')?.value || 'female_1';
 
     let intervalMs = null;
-    if (rep === 'custom') {
+    if (!isCasualAlarm && rep === 'custom') {
       const customH = parseInt($('editAlarmCustomHours')?.value || 0, 10);
       const customM = parseInt($('editAlarmCustomMinutes')?.value || 0, 10);
       intervalMs = (customH * 3600000) + (customM * 60000);
       if (!intervalMs || intervalMs <= 0) intervalMs = 60000;
-    } else {
+    } else if (!isCasualAlarm) {
       const mapping = {
         '1 min': 60000,
         '10 min': 600000,
@@ -3806,8 +4106,9 @@ function initVoiceClockApp() {
       if (mapping[rep]) intervalMs = mapping[rep];
     }
 
-    const baseH = dt.getHours();
-    const baseM = dt.getMinutes();
+    const scheduledParts = getTimeZoneDateParts(dt);
+    const baseH = scheduledParts.hour;
+    const baseM = scheduledParts.minute;
     al.baseH = baseH;
     al.baseM = baseM;
 
@@ -3820,7 +4121,7 @@ function initVoiceClockApp() {
       al.repeatDays = [];
       al.repeat = rep;
       if (dt <= new Date() && rep !== 'once') {
-        dt.setDate(dt.getDate() + 1);
+        dt = advanceHomeDateByOneDay(dt);
       }
       al.time = dt;
     }
@@ -3830,6 +4131,7 @@ function initVoiceClockApp() {
     al.ttsText = msg;
     al.voice = chosenVoice;
     al.intervalMs = intervalMs;
+    al.snoozeMode = $('editAlarmSnoozeMode')?.value || 'scheduled';
     al.mode = $('editMode')?.value || 'tts';
     if (al.mode === 'upload' && editUploadedAudioBase64) {
       al.audioData = editUploadedAudioBase64;
@@ -3838,11 +4140,9 @@ function initVoiceClockApp() {
     al.ringing = false;
     al.snoozedUntil = null;
 
+    unmarkIdAsDeleted(al.id);
     saveAlarms();
 
-    if (window.AndroidVoice && window.AndroidVoice.cancelAlarm) {
-      window.AndroidVoice.cancelAlarm(al.id);
-    }
     if (window.AndroidVoice && window.AndroidVoice.scheduleAlarm) {
       window.AndroidVoice.scheduleAlarm(
         al.id,
@@ -3851,9 +4151,11 @@ function initVoiceClockApp() {
         al.mode,
         al.ttsText,
         al.voice,
-        al.intervalMs || 0
+        al.intervalMs || 0,
+        al.mode === 'upload' ? (al.audioData || '') : ''
       );
     }
+    syncNativeRepeatDays(al);
 
     $('alarmEditView')?.classList.add('hidden');
     $('alarmListView')?.classList.remove('hidden');
@@ -3863,7 +4165,25 @@ function initVoiceClockApp() {
   });
 
   let inAppAutoSilenceTimer = null;
+  let inAppAlarmRingStartedAt = 0;
+  function wasAlarmSnoozedSince(id, startedAt) {
+    const alarm = alarms.find(a => a.id === id);
+    if (alarm && Number(alarm.snoozedAt) >= startedAt) return true;
+    if (window.AndroidVoice && window.AndroidVoice.getNativeAlarmsJson) {
+      try {
+        const saved = JSON.parse(window.AndroidVoice.getNativeAlarmsJson() || '[]')
+          .find(a => a.id === id);
+        return !!saved && Number(saved.snoozedAt) >= startedAt;
+      } catch (e) {
+        console.log('Error checking snooze state:', e);
+      }
+    }
+    return false;
+  }
+
   function scheduleInAppAutoSilence(type, id) {
+    const startedAt = Date.now();
+    if (type === 'alarm') inAppAlarmRingStartedAt = startedAt;
     if (inAppAutoSilenceTimer) {
       clearTimeout(inAppAutoSilenceTimer);
       inAppAutoSilenceTimer = null;
@@ -3872,6 +4192,8 @@ function initVoiceClockApp() {
     if (val === 'Never') return;
     const mins = parseInt(val, 10) || 1;
     inAppAutoSilenceTimer = setTimeout(() => {
+      // A paused WebView can deliver the old ring's timer after native snooze or re-ring.
+      if (type === 'alarm' && wasAlarmSnoozedSince(id, startedAt)) return;
       console.log(`[AutoSilence] In-app auto silence triggered after ${mins} min(s)`);
       if (type === 'task') {
         if (typeof dismissTaskById === 'function') dismissTaskById(id);
@@ -3907,7 +4229,10 @@ function initVoiceClockApp() {
       if (new Date(al.time).getTime() > Date.now()) return;
     }
 
+    al.nextRepeatAt = getNextIntervalRepeatAt(al);
     al.ringing = true;
+    al.snoozedUntil = null;
+    saveAlarms();
     currentActiveAlarmId = al.id;
 
     scheduleInAppAutoSilence('alarm', al.id);
@@ -3924,9 +4249,7 @@ function initVoiceClockApp() {
     }
 
     const isHi = userSettings.appLanguage === 'hi';
-    const snoozeMins = (al.intervalMs && al.intervalMs > 0)
-      ? Math.max(1, Math.round(al.intervalMs / 60000))
-      : (parseInt(userSettings.snoozeDuration || '10', 10) || 10);
+    const snoozeMins = getSnoozeDurationMinutes(al);
     const alarmSwipeHint = $('alarmSwipeHintLeft');
     if (alarmSwipeHint) {
       alarmSwipeHint.textContent = isHi ? `◂ स्नूज़ (${snoozeMins} मिनट)` : `◂ Slide to Snooze (${snoozeMins}m)`;
@@ -3947,7 +4270,7 @@ function initVoiceClockApp() {
     alarmModal?.classList.add('show');
     showPopup(isHi ? `⏰ अलार्म: ${al.label}` : `⏰ Alarm: ${al.label}`);
 
-    if (al.mode === 'upload' && al.audioData) {
+    if (al.mode === 'upload' && al.audioData && !window.AndroidVoice?.startAlarmServiceNative) {
       al.audioObj = playAudioFile(al.audioData);
     }
 
@@ -4079,9 +4402,16 @@ function initVoiceClockApp() {
       }
     }
 
-    function onEnd() {
+    function onEnd(e) {
       if (!isDragging) return;
+      if (e && (e.type === 'touchcancel' || e.type === 'pointercancel')) {
+        isDragging = false;
+        resetVisuals();
+        return;
+      }
       isDragging = false;
+      if (e?.changedTouches?.length) currentX = e.changedTouches[0].clientX;
+      else if (typeof e?.clientX === 'number') currentX = e.clientX;
       const deltaX = currentX - startX;
 
       if (deltaX <= -threshold) {
@@ -4129,18 +4459,23 @@ function initVoiceClockApp() {
     const al = alarms.find(a => a.id === alarmId);
     if (!al) return;
 
+    // Guard against duplicate snooze calls
+    if (!al.ringing && al.snoozedUntil && al.snoozedUntil > Date.now() + 5000) {
+      return;
+    }
+
     stopAlarmAudio(alarmId);
     if (window.AndroidVoice && window.AndroidVoice.stopAlarmService) {
       window.AndroidVoice.stopAlarmService();
     }
     // DO NOT call cancelAlarm: snooze is temporary rescheduling, not deletion!
 
-    const snoozeMins = (al.intervalMs && al.intervalMs > 0)
-      ? Math.max(1, Math.round(al.intervalMs / 60000))
-      : (parseInt(userSettings.snoozeDuration || '10', 10) || 10);
-    const snoozeTime = Date.now() + (snoozeMins * 60 * 1000);
+    const snoozeMins = getSnoozeDurationMinutes(al);
+    const nowMs = Date.now();
+    const snoozeTime = getSnoozeTargetTime(al, nowMs);
     al.ringing = false;
     al.snoozedUntil = snoozeTime;
+    al.snoozedAt = nowMs;
     // al.time is preserved untouched so alarm cards and next day triggers keep the original set time!
     al.enabled = true;
     saveAlarms();
@@ -4163,6 +4498,16 @@ function initVoiceClockApp() {
     const al = alarms.find(a => a.id === alarmId);
     if (!al) return;
 
+    // Guard against duplicate dismiss executions (e.g., native broadcast followed immediately by pending action consumption)
+    const currentAlarmTimeMs = al.time instanceof Date ? al.time.getTime() : new Date(al.time).getTime();
+    if (!al.ringing && !al.snoozedUntil && currentAlarmTimeMs > Date.now() + 5000) {
+      stopAlarmAudio(alarmId);
+      if (window.AndroidVoice && window.AndroidVoice.stopAlarmService) {
+        window.AndroidVoice.stopAlarmService();
+      }
+      return;
+    }
+
     stopAlarmAudio(alarmId);
     if (window.AndroidVoice && window.AndroidVoice.stopAlarmService) {
       window.AndroidVoice.stopAlarmService();
@@ -4178,7 +4523,25 @@ function initVoiceClockApp() {
     const hasDays = al.repeatDays && al.repeatDays.length > 0;
     const hasInterval = al.repeat && al.repeat !== 'once' && al.repeat !== 'days';
 
-    if (hasDays && hasInterval) {
+    if (!hasDays && !hasInterval) {
+      al.enabled = false;
+      if (window.AndroidVoice && window.AndroidVoice.cancelAlarm) {
+        window.AndroidVoice.cancelAlarm(alarmId);
+      }
+      saveAlarms();
+      if (currentActiveAlarmId === alarmId) {
+        currentActiveAlarmId = null;
+        alarmModal?.classList.remove('show');
+      }
+      alarmFormView?.classList.add('hidden');
+      alarmListView?.classList.remove('hidden');
+      renderAlarms();
+      const isHi = userSettings.appLanguage === 'hi';
+      showPopup(isHi ? 'अलार्म बंद किया गया' : 'Alarm dismissed', 'dismissed');
+      return;
+    }
+
+    if (hasInterval) {
       let interval = 60000;
       if (al.repeat === 'custom' && al.intervalMs) {
         interval = al.intervalMs;
@@ -4192,35 +4555,21 @@ function initVoiceClockApp() {
         };
         interval = mapping[al.repeat] || 60000;
       }
-      let nextTime = new Date(Date.now() + interval);
-      if (al.repeatDays.includes(nextTime.getDay())) {
-        al.time = nextTime;
-        al.enabled = true;
-      } else {
-        advanceAlarmToNextRepeatDay(al);
+      let nextTime = Date.now() + interval;
+      if (hasDays) {
+        while (!al.repeatDays.includes(new Date(nextTime).getDay())) nextTime += 24 * 60 * 60 * 1000;
+      }
+      // A repeated interval is a temporary next occurrence. Keep the configured
+      // alarm time intact and show the next occurrence using the snooze badge.
+      al.snoozedUntil = nextTime;
+      al.nextRepeatAt = nextTime;
+      al.intervalMs = interval;
+      al.enabled = true;
+      if (window.AndroidVoice && window.AndroidVoice.syncAlarmSnooze) {
+        window.AndroidVoice.syncAlarmSnooze(al.id, nextTime);
       }
     } else if (hasDays) {
       advanceAlarmToNextRepeatDay(al);
-    } else if (hasInterval) {
-      let interval = 60000;
-      if (al.repeat === 'custom' && al.intervalMs) {
-        interval = al.intervalMs;
-      } else {
-        const mapping = {
-          '1 min': 60000,
-          '5 min': 300000,
-          '10 min': 600000,
-          '1 hr': 3600000,
-          '5 hr': 18000000
-        };
-        interval = mapping[al.repeat] || 60000;
-      }
-      let nextTime = new Date(al.time.getTime() + interval);
-      while (nextTime.getTime() <= Date.now()) {
-        nextTime = new Date(nextTime.getTime() + interval);
-      }
-      al.time = nextTime;
-      al.enabled = true;
     } else {
       // Standard / daily / once alarm: advance to tomorrow at exact same hour:minute (standard clock app behavior)
       const d = new Date(al.time);
@@ -4232,9 +4581,10 @@ function initVoiceClockApp() {
       al.enabled = true;
     }
 
-    if (window.AndroidVoice && window.AndroidVoice.scheduleAlarm) {
+    if (!hasInterval && window.AndroidVoice && window.AndroidVoice.scheduleAlarm) {
       window.AndroidVoice.scheduleAlarm(al.id, al.time.getTime(), al.label, al.mode, al.ttsText, al.voice || 'female_1', al.intervalMs || 0);
     }
+    syncNativeRepeatDays(al);
 
     saveAlarms();
     if (currentActiveAlarmId === alarmId) {
@@ -4272,7 +4622,7 @@ function initVoiceClockApp() {
     const currentDay = effectiveNow.getDay();
     alarms.forEach(al => {
       if (al.enabled === false || al.ringing) return;
-      const isDue = al.snoozedUntil ? (now >= al.snoozedUntil) : (new Date(al.time).getTime() <= now);
+      const isDue = al.snoozedUntil ? (Date.now() >= al.snoozedUntil) : (new Date(al.time).getTime() <= now);
       if (isDue) {
         if (!al.snoozedUntil && al.repeatDays && al.repeatDays.length > 0) {
           if (!al.repeatDays.includes(currentDay)) {
@@ -4295,7 +4645,9 @@ function initVoiceClockApp() {
     if (isNaN(t.time.getTime())) t.time = new Date();
     if (t.enabled === undefined) t.enabled = true;
     if (!t.voice) t.voice = 'female_1';
+    if (!t.snoozeMode) t.snoozeMode = 'scheduled';
   });
+  tasks.forEach(syncNativeRepeatDays);
 
   function saveTasks() {
     tasks.forEach(t => { if (t && t.id) unmarkIdAsDeleted(t.id); });
@@ -4353,11 +4705,11 @@ function initVoiceClockApp() {
     const taskVoice = $('taskVoice')?.value || 'female_1';
 
     if (!tTitle || !tTime) {
-      alert(isHi ? 'कृपया शीर्षक और समय दर्ज करें' : 'Please enter title & date/time');
+      showValidationError(isHi ? 'कृपया शीर्षक और समय दर्ज करें' : 'Please enter title & date/time');
       return;
     }
 
-    let taskDt = new Date(tTime);
+    let taskDt = dateFromHomeTimeZoneInput(tTime);
     const now = new Date();
 
     const selectedDays = getSelectedDays('taskDayPills');
@@ -4378,14 +4730,15 @@ function initVoiceClockApp() {
       if (mapping[tRepeat]) customIntervalMs = mapping[tRepeat];
     }
 
-    const baseH = taskDt.getHours();
-    const baseM = taskDt.getMinutes();
+    const scheduledParts = getTimeZoneDateParts(taskDt);
+    const baseH = scheduledParts.hour;
+    const baseM = scheduledParts.minute;
 
     if (selectedDays.length > 0) {
       const nextOccur = getNextOccurrenceForDays(baseH, baseM, selectedDays);
       if (nextOccur) taskDt = nextOccur;
     } else if (taskDt <= now) {
-      taskDt.setDate(taskDt.getDate() + 1);
+      taskDt = advanceHomeDateByOneDay(taskDt);
     }
 
     const task = {
@@ -4397,6 +4750,7 @@ function initVoiceClockApp() {
       repeat: tRepeat,
       repeatDays: selectedDays,
       intervalMs: customIntervalMs,
+      snoozeMode: $('taskSnoozeMode')?.value || 'scheduled',
       voice: taskVoice,
       enabled: true,
       ringing: false,
@@ -4419,6 +4773,7 @@ function initVoiceClockApp() {
         task.intervalMs || 0
       );
     }
+    syncNativeRepeatDays(task);
 
     // Reset inputs completely
     resetTaskForm();
@@ -4445,8 +4800,10 @@ function initVoiceClockApp() {
       const card = document.createElement('div');
       card.className = `alarm-item-card ${t.enabled === false ? 'disabled' : ''}`;
       const timeStr = formatAlarmTimeString(t.time);
-      const isSnoozed = t.snoozedUntil && t.snoozedUntil > Date.now();
-      const snoozeBadge = isSnoozed ? `<span class="snooze-badge">💤 ${isHi ? 'स्नूज़' : 'Snoozed'} ${formatAlarmTimeString(t.snoozedUntil)}</span>` : '';
+      const snoozeUntil = t.snoozedUntil > Date.now()
+        ? t.snoozedUntil
+        : (t.enabled !== false && t.nextRepeatAt > Date.now() ? t.nextRepeatAt : null);
+      const snoozeBadge = snoozeUntil ? `<span class="snooze-badge">💤 ${isHi ? 'स्नूज़' : 'Snoozed'} ${formatAlarmTimeString(snoozeUntil)}</span>` : '';
 
       const hasDays = t.repeatDays && t.repeatDays.length > 0;
       const daysStr = hasDays ? formatDaysSummary(t.repeatDays, isHi) : '';
@@ -4507,7 +4864,8 @@ function initVoiceClockApp() {
         } else {
           if (t.repeatDays && t.repeatDays.length > 0) {
             const d = new Date(t.time);
-            t.time = getNextOccurrenceForDays(d.getHours(), d.getMinutes(), t.repeatDays);
+            const parts = getTimeZoneDateParts(d);
+            t.time = getNextOccurrenceForDays(parts.hour, parts.minute, t.repeatDays);
           } else if (new Date(t.time).getTime() <= Date.now()) {
             let next = new Date(t.time);
             while (next.getTime() <= Date.now()) {
@@ -4518,6 +4876,7 @@ function initVoiceClockApp() {
           if (window.AndroidVoice && window.AndroidVoice.scheduleAlarm) {
             window.AndroidVoice.scheduleAlarm(t.id, t.time.getTime(), t.title, 'task', t.title, t.voice || 'female_1', t.intervalMs || 0);
           }
+          syncNativeRepeatDays(t);
         }
         saveTasks();
         renderTasks();
@@ -4549,12 +4908,13 @@ function initVoiceClockApp() {
 
     if ($('editTaskTitle')) $('editTaskTitle').value = t.title || '';
     if ($('editTaskVoice')) $('editTaskVoice').value = t.voice || 'female_1';
+    if ($('editTaskSnoozeMode')) $('editTaskSnoozeMode').value = t.snoozeMode || 'scheduled';
 
     const editTimeInput = $('editTaskTime');
     const editTimePh = $('editTaskDatePlaceholder');
     if (editTimeInput) {
       editTimeInput.value = toDatetimeLocalValue(t.time);
-      if (editTimePh) editTimePh.style.display = editTimeInput.value ? 'none' : 'block';
+      setDateFieldPlaceholder(editTimeInput, editTimePh);
     }
 
     const repSelect = $('editTaskRepeat');
@@ -4591,7 +4951,7 @@ function initVoiceClockApp() {
 
   $('editTaskTime')?.addEventListener('input', (e) => {
     const ph = $('editTaskDatePlaceholder');
-    if (ph) ph.style.display = e.target.value ? 'none' : 'block';
+    setDateFieldPlaceholder(e.target, ph);
   });
 
   $('backFromTaskEditBtn')?.addEventListener('click', () => {
@@ -4622,11 +4982,11 @@ function initVoiceClockApp() {
     const chosenVoice = $('editTaskVoice')?.value || 'female_1';
 
     if (!title || !timeVal) {
-      alert(isHi ? 'कृपया शीर्षक और समय दर्ज करें' : 'Please enter title & date/time');
+      showValidationError(isHi ? 'कृपया शीर्षक और समय दर्ज करें' : 'Please enter title & date/time');
       return;
     }
 
-    let dt = new Date(timeVal);
+    let dt = dateFromHomeTimeZoneInput(timeVal);
     const selectedDays = getSelectedDays('editTaskDayPills');
     const rep = $('editTaskRepeat')?.value || 'once';
 
@@ -4646,8 +5006,9 @@ function initVoiceClockApp() {
       if (mapping[rep]) customIntervalMs = mapping[rep];
     }
 
-    const baseH = dt.getHours();
-    const baseM = dt.getMinutes();
+    const scheduledParts = getTimeZoneDateParts(dt);
+    const baseH = scheduledParts.hour;
+    const baseM = scheduledParts.minute;
     t.baseH = baseH;
     t.baseM = baseM;
 
@@ -4660,10 +5021,12 @@ function initVoiceClockApp() {
       t.repeatDays = [];
       t.repeat = rep;
       if (dt <= new Date() && rep !== 'once') {
-        dt.setDate(dt.getDate() + 1);
+        dt = advanceHomeDateByOneDay(dt);
       }
       t.time = dt;
     }
+
+    t.snoozeMode = $('editTaskSnoozeMode')?.value || 'scheduled';
 
     t.title = title;
     t.voice = chosenVoice;
@@ -4679,6 +5042,7 @@ function initVoiceClockApp() {
     if (window.AndroidVoice && window.AndroidVoice.scheduleAlarm) {
       window.AndroidVoice.scheduleAlarm(t.id, t.time.getTime(), t.title, 'task', t.title, t.voice, t.intervalMs || 0);
     }
+    syncNativeRepeatDays(t);
 
     $('taskEditView')?.classList.add('hidden');
     $('taskListView')?.classList.remove('hidden');
@@ -4705,8 +5069,16 @@ function initVoiceClockApp() {
     } else {
       if (new Date(t.time).getTime() > Date.now()) return;
     }
+    t.nextRepeatAt = getNextIntervalRepeatAt(t);
     t.ringing = true;
+    t.snoozedUntil = null;
+    saveTasks();
     currentActiveTaskId = t.id;
+
+    if (window.AndroidVoice && window.AndroidVoice.startTaskReminderNative) {
+      window.AndroidVoice.startTaskReminderNative(t.id, t.title || '', t.voice || 'female_1');
+      return;
+    }
 
     scheduleInAppAutoSilence('task', t.id);
 
@@ -4722,9 +5094,7 @@ function initVoiceClockApp() {
     }
 
     const isHi = userSettings.appLanguage === 'hi';
-    const snoozeMins = (t.intervalMs && t.intervalMs > 0)
-      ? Math.max(1, Math.round(t.intervalMs / 60000))
-      : (parseInt(userSettings.snoozeDuration || '10', 10) || 10);
+    const snoozeMins = getSnoozeDurationMinutes(t);
     const taskSwipeHint = $('taskSwipeHintLeft');
     if (taskSwipeHint) {
       taskSwipeHint.textContent = isHi ? `◂ स्नूज़ (${snoozeMins} मिनट)` : `◂ Slide to Snooze (${snoozeMins}m)`;
@@ -4803,10 +5173,9 @@ function initVoiceClockApp() {
     }
     // DO NOT call cancelAlarm: snooze is temporary rescheduling, not deletion!
 
-    const snoozeMins = (t.intervalMs && t.intervalMs > 0)
-      ? Math.max(1, Math.round(t.intervalMs / 60000))
-      : (parseInt(userSettings.snoozeDuration || '10', 10) || 10);
-    const snoozeTime = Date.now() + (snoozeMins * 60 * 1000);
+    const snoozeMins = getSnoozeDurationMinutes(t);
+    const nowMs = Date.now();
+    const snoozeTime = getSnoozeTargetTime(t, nowMs);
     t.ringing = false;
     t.snoozedUntil = snoozeTime;
     // t.time is preserved untouched so task cards keep their original set time!
@@ -4846,7 +5215,25 @@ function initVoiceClockApp() {
     const hasDays = t.repeatDays && t.repeatDays.length > 0;
     const hasInterval = t.repeat && t.repeat !== 'once' && t.repeat !== 'days';
 
-    if (hasDays && hasInterval) {
+    if (!hasDays && !hasInterval) {
+      t.enabled = false;
+      if (window.AndroidVoice && window.AndroidVoice.cancelAlarm) {
+        window.AndroidVoice.cancelAlarm(taskId);
+      }
+      saveTasks();
+      if (currentActiveTaskId === taskId) {
+        currentActiveTaskId = null;
+        taskModal?.classList.remove('show');
+      }
+      taskFormView?.classList.add('hidden');
+      taskListView?.classList.remove('hidden');
+      renderTasks();
+      const isHi = userSettings.appLanguage === 'hi';
+      showPopup(isHi ? 'कार्य बंद किया गया' : 'Task dismissed', 'dismissed');
+      return;
+    }
+
+    if (hasInterval) {
       let interval = 60000;
       if (t.repeat === 'custom' && t.intervalMs) interval = t.intervalMs;
       else {
@@ -4858,33 +5245,21 @@ function initVoiceClockApp() {
         };
         interval = mapping[t.repeat] || 60000;
       }
-      let nextTime = new Date(Date.now() + interval);
-      if (t.repeatDays.includes(nextTime.getDay())) {
-        t.time = nextTime;
-        t.enabled = true;
-      } else {
-        advanceTaskToNextRepeatDay(t);
+      let nextTime = Date.now() + interval;
+      if (hasDays) {
+        while (!t.repeatDays.includes(new Date(nextTime).getDay())) nextTime += 24 * 60 * 60 * 1000;
+      }
+      // Keep the task's configured time. The next repeated occurrence lives in
+      // snoozedUntil so the existing snooze badge remains visible after dismiss.
+      t.snoozedUntil = nextTime;
+      t.nextRepeatAt = nextTime;
+      t.intervalMs = interval;
+      t.enabled = true;
+      if (window.AndroidVoice && window.AndroidVoice.syncAlarmSnooze) {
+        window.AndroidVoice.syncAlarmSnooze(t.id, nextTime);
       }
     } else if (hasDays) {
       advanceTaskToNextRepeatDay(t);
-    } else if (hasInterval) {
-      let interval = 60000;
-      if (t.repeat === 'custom' && t.intervalMs) interval = t.intervalMs;
-      else {
-        const mapping = {
-          '1 min': 60000,
-          '5 min': 300000,
-          '1 hr': 3600000,
-          '5 hr': 18000000
-        };
-        interval = mapping[t.repeat] || 60000;
-      }
-      let nextTime = new Date(t.time.getTime() + interval);
-      while (nextTime.getTime() <= Date.now()) {
-        nextTime = new Date(nextTime.getTime() + interval);
-      }
-      t.time = nextTime;
-      t.enabled = true;
     } else {
       // Standard / daily / once task: advance to tomorrow at exact same hour:minute
       const d = new Date(t.time);
@@ -4896,9 +5271,10 @@ function initVoiceClockApp() {
       t.enabled = true;
     }
 
-    if (window.AndroidVoice && window.AndroidVoice.scheduleAlarm) {
+    if (!hasInterval && window.AndroidVoice && window.AndroidVoice.scheduleAlarm) {
       window.AndroidVoice.scheduleAlarm(t.id, t.time.getTime(), t.title, 'task', t.title, t.voice || 'female_1', t.intervalMs || 0);
     }
+    syncNativeRepeatDays(t);
 
     saveTasks();
     if (currentActiveTaskId === taskId) {
@@ -4936,7 +5312,7 @@ function initVoiceClockApp() {
     const currentDay = effectiveNow.getDay();
     tasks.forEach(t => {
       if (t.enabled === false || t.ringing) return;
-      const isDue = t.snoozedUntil ? (now >= t.snoozedUntil) : (new Date(t.time).getTime() <= now);
+      const isDue = t.snoozedUntil ? (Date.now() >= t.snoozedUntil) : (new Date(t.time).getTime() <= now);
       if (isDue) {
         if (!t.snoozedUntil && t.repeatDays && t.repeatDays.length > 0) {
           if (!t.repeatDays.includes(currentDay)) {
@@ -5690,7 +6066,7 @@ function initVoiceClockApp() {
         });
         const matchAlarm = alarmMatches.find(a => a.enabled) || alarmMatches[0];
         if (matchAlarm) {
-          const snoozeTarget = Date.now() + snoozeMins * 60000;
+          const snoozeTarget = getSnoozeTargetTime(matchAlarm);
           matchAlarm.snoozedUntil = snoozeTarget;
           matchAlarm.enabled = true;
           if (window.AndroidVoice && window.AndroidVoice.syncAlarmSnooze) {
@@ -5707,7 +6083,7 @@ function initVoiceClockApp() {
       // 3. Snooze upcoming alarm
       const activeAlarm = alarms.find(a => a.enabled);
       if (activeAlarm) {
-        const snoozeTarget = Date.now() + snoozeMins * 60000;
+        const snoozeTarget = getSnoozeTargetTime(activeAlarm);
         activeAlarm.snoozedUntil = snoozeTarget;
         if (window.AndroidVoice && window.AndroidVoice.syncAlarmSnooze) {
           window.AndroidVoice.syncAlarmSnooze(activeAlarm.id, snoozeTarget);
@@ -5773,6 +6149,7 @@ function initVoiceClockApp() {
       if (window.AndroidVoice && window.AndroidVoice.scheduleAlarm) {
         window.AndroidVoice.scheduleAlarm(al.id, al.time.getTime(), al.label, 'tts', al.ttsText, al.voice, al.intervalMs || 0);
       }
+      syncNativeRepeatDays(al);
       const timeFormatted = formatAlarmTimeString(al.time);
       const resp = isHi 
         ? `अलार्म ${timeFormatted} बजे के लिए सेट कर दिया गया है` 
@@ -5828,6 +6205,7 @@ function initVoiceClockApp() {
       if (window.AndroidVoice && window.AndroidVoice.scheduleAlarm) {
         window.AndroidVoice.scheduleAlarm(t.id, t.time.getTime(), t.title, 'task', t.title, t.voice, t.intervalMs || 0);
       }
+      syncNativeRepeatDays(t);
       const timeFormatted = formatAlarmTimeString(t.time);
       const resp = isHi 
         ? `कार्य "${parsed.title}" ${timeFormatted} बजे के लिए निर्धारित कर दिया गया है` 
@@ -6135,6 +6513,7 @@ function initVoiceClockApp() {
   // -------------------- HARDWARE VOLUME & POWER BUTTON HANDLERS --------------------
   window.handleHardwareVolumeSnooze = function() {
     if (currentActiveAlarmId) {
+      if (wasAlarmSnoozedSince(currentActiveAlarmId, inAppAlarmRingStartedAt)) return;
       handleAlarmSnooze();
     } else if (currentActiveTaskId) {
       handleTaskSnooze();
@@ -6143,6 +6522,7 @@ function initVoiceClockApp() {
 
   window.handleHardwarePowerDismiss = function() {
     if (currentActiveAlarmId) {
+      if (wasAlarmSnoozedSince(currentActiveAlarmId, inAppAlarmRingStartedAt)) return;
       handleAlarmDismiss();
     } else if (currentActiveTaskId) {
       handleTaskDismiss();
@@ -6150,16 +6530,20 @@ function initVoiceClockApp() {
   };
 
   // -------------------- FAKE PLACEHOLDERS --------------------
+  function setDateFieldPlaceholder(input, placeholder) {
+    if (!input || !placeholder) return;
+    const showPlaceholder = !input.value && document.activeElement !== input;
+    placeholder.style.display = showPlaceholder ? 'block' : 'none';
+    input.parentElement?.classList.toggle('show-fake-placeholder', showPlaceholder);
+  }
+
   document.querySelectorAll('input[type="datetime-local"]').forEach(inp => {
     const wrapper = inp.parentElement;
     const ph = wrapper?.querySelector('.fake-placeholder');
-    const update = () => {
-      if (!ph) return;
-      ph.style.display = inp.value ? 'none' : 'block';
-    };
+    const update = () => setDateFieldPlaceholder(inp, ph);
     inp.addEventListener('change', update);
     inp.addEventListener('input', update);
-    inp.addEventListener('focus', () => { if (ph) ph.style.display = 'none'; });
+    inp.addEventListener('focus', update);
     inp.addEventListener('blur', update);
     update();
   });
@@ -6180,6 +6564,41 @@ function initVoiceClockApp() {
     if (!targetId) {
       if (currentActiveAlarmId) targetId = currentActiveAlarmId;
       else if (currentActiveTaskId) targetId = currentActiveTaskId;
+    }
+
+    if (action === 'snooze' && window.AndroidVoice && window.AndroidVoice.getNativeAlarmsJson) {
+      // Native Snooze already stopped and scheduled the alarm. Replaying it here would
+      // restart the countdown when the app opens, or silence an alarm that rang again.
+      try {
+        const saved = JSON.parse(window.AndroidVoice.getNativeAlarmsJson() || '[]')
+          .find(a => a.id === targetId);
+        if (!saved || !(Number(saved.snoozedUntil) > 0)) return;
+        const alarm = alarms.find(a => a.id === targetId);
+        const task = tasks.find(t => t.id === targetId);
+        const item = alarm || task;
+        if (!item) return;
+        if (currentActiveAlarmId === targetId || currentActiveTaskId === targetId) {
+          clearInAppAutoSilence();
+          if (window.AndroidVoice.setAlarmRinging) window.AndroidVoice.setAlarmRinging(false);
+        }
+        item.snoozedUntil = Number(saved.snoozedUntil);
+        item.ringing = false;
+        item.enabled = true;
+        if (alarm) {
+          if (currentActiveAlarmId === targetId) currentActiveAlarmId = null;
+          alarmModal?.classList.remove('show');
+          saveAlarms();
+          renderAlarms();
+        } else {
+          if (currentActiveTaskId === targetId) currentActiveTaskId = null;
+          taskModal?.classList.remove('show');
+          saveTasks();
+          renderTasks();
+        }
+      } catch (e) {
+        console.log('Error syncing native snooze:', e);
+      }
+      return;
     }
 
     const al = alarms.find(a => a.id === targetId);
@@ -6211,6 +6630,19 @@ function initVoiceClockApp() {
 
   window.handleNativeAlarmTrigger = function(id, type, label) {
     const isHi = userSettings.appLanguage === 'hi';
+    // The original trigger may reach a paused WebView after the user already snoozed.
+    if (type !== 'task' && window.AndroidVoice && window.AndroidVoice.getNativeAlarmsJson) {
+      try {
+        const saved = JSON.parse(window.AndroidVoice.getNativeAlarmsJson() || '[]')
+          .find(a => a.id === id);
+        if (saved && Number(saved.snoozedUntil) > Date.now()) {
+          handleNativeAlarmEvent(id, 'snooze');
+          return;
+        }
+      } catch (e) {
+        console.log('Error checking pending snooze:', e);
+      }
+    }
 
     // Verify against deleted IDs
     let deletedIds = [];
@@ -6237,10 +6669,14 @@ function initVoiceClockApp() {
         return;
       }
       currentActiveTaskId = id;
+      if (window.AndroidVoice && window.AndroidVoice.startTaskReminderNative) {
+        t.ringing = true;
+        t.snoozedUntil = null;
+        saveTasks();
+        return;
+      }
       scheduleInAppAutoSilence('task', id);
-      const snoozeMins = (t && t.intervalMs && t.intervalMs > 0)
-        ? Math.max(1, Math.round(t.intervalMs / 60000))
-        : (parseInt(userSettings.snoozeDuration || '10', 10) || 10);
+      const snoozeMins = getSnoozeDurationMinutes(t);
       const taskSwipeHint = $('taskSwipeHintLeft');
       if (taskSwipeHint) {
         taskSwipeHint.textContent = isHi ? `◂ स्नूज़ (${snoozeMins} मिनट)` : `◂ Slide to Snooze (${snoozeMins}m)`;
@@ -6248,22 +6684,27 @@ function initVoiceClockApp() {
       if (taskModalLabel) taskModalLabel.textContent = (t && t.title) ? t.title : (label || (isHi ? 'कार्य' : 'Task'));
       if (taskModalTime && t && t.time) taskModalTime.textContent = formatAlarmTimeString(t.time);
       taskModal?.classList.add('show');
-      if (t) t.ringing = true;
+      if (t) {
+        t.nextRepeatAt = getNextIntervalRepeatAt(t);
+        t.ringing = true;
+        t.snoozedUntil = null;
+        saveTasks();
+      }
       if (window.AndroidVoice && window.AndroidVoice.setAlarmRinging) {
         window.AndroidVoice.setAlarmRinging(true);
       }
     } else {
-      const a = alarms.find(x => x.id === id);
-      if (!a || a.enabled === false) {
-        console.warn("handleNativeAlarmTrigger: Alarm " + id + " not found or disabled. Purging!");
-        permanentlyDeleteAlarmItem(id);
-        return;
+      let a = alarms.find(x => x.id === id);
+      if (!a) {
+        try {
+          const stored = JSON.parse(localStorage.getItem('alarms') || '[]');
+          a = stored.find(x => x.id === id);
+          if (a) alarms.push(a);
+        } catch (e) {}
       }
       currentActiveAlarmId = id;
       scheduleInAppAutoSilence('alarm', id);
-      const snoozeMins = (a && a.intervalMs && a.intervalMs > 0)
-        ? Math.max(1, Math.round(a.intervalMs / 60000))
-        : (parseInt(userSettings.snoozeDuration || '10', 10) || 10);
+      const snoozeMins = getSnoozeDurationMinutes(a);
       const alarmSwipeHint = $('alarmSwipeHintLeft');
       if (alarmSwipeHint) {
         alarmSwipeHint.textContent = isHi ? `◂ स्नूज़ (${snoozeMins} मिनट)` : `◂ Slide to Snooze (${snoozeMins}m)`;
@@ -6280,7 +6721,13 @@ function initVoiceClockApp() {
         }
       }
       alarmModal?.classList.add('show');
-      if (a) a.ringing = true;
+      if (a) {
+        a.nextRepeatAt = getNextIntervalRepeatAt(a);
+        a.ringing = true;
+        a.snoozedUntil = null;
+        a.enabled = true;
+        saveAlarms();
+      }
       if (window.AndroidVoice && window.AndroidVoice.setAlarmRinging) {
         window.AndroidVoice.setAlarmRinging(true);
       }
@@ -6338,10 +6785,58 @@ function initVoiceClockApp() {
               const localTask = tasks.find(t => t.id === nat.id);
 
               if (!localAlarm && !localTask) {
-                // Zombie alarm detected in native storage that does not exist in local tasks or alarms!
-                console.warn("syncNativeAlarmState: Zombie alarm in native storage: " + nat.id + ". Purging.");
-                if (window.AndroidVoice && window.AndroidVoice.cancelAlarm) {
-                  window.AndroidVoice.cancelAlarm(nat.id);
+                // Android keeps an independent durable schedule. If WebView storage
+                // was interrupted during a hardware-button transition, restore the
+                // app record from that schedule instead of deleting the user's item.
+                const nativeTime = Number(nat.triggerTime || nat.originalTriggerTime);
+                if (!nat.id || !Number.isFinite(nativeTime) || nativeTime <= 0) {
+                  console.warn('syncNativeAlarmState: Native item has no usable ID/time; leaving it untouched.');
+                  return;
+                }
+                const nativeOriginalTime = Number(nat.originalTriggerTime) || nativeTime;
+                const nativeParts = getTimeZoneDateParts(new Date(nativeOriginalTime));
+                const nativeDays = Array.isArray(nat.repeatDays)
+                  ? nat.repeatDays.map(Number).filter(day => Number.isInteger(day) && day >= 0 && day <= 6)
+                  : [];
+                const nativeInterval = Number(nat.intervalMs) > 0 ? Number(nat.intervalMs) : null;
+                const nativeType = String(nat.type || 'alarm').toLowerCase();
+                const nativeSnooze = Number(nat.snoozedUntil);
+                const restoredBase = {
+                  id: nat.id,
+                  time: new Date(nativeTime),
+                  baseH: nativeParts.hour,
+                  baseM: nativeParts.minute,
+                  repeat: nativeInterval ? 'custom' : (nativeDays.length ? 'days' : 'once'),
+                  repeatDays: nativeDays,
+                  intervalMs: nativeInterval,
+                  voice: nat.voice || 'female_1',
+                  enabled: nat.enabled !== false,
+                  ringing: false,
+                  snoozedUntil: nativeSnooze > Date.now() ? nativeSnooze : null,
+                  loopTimeout: null,
+                  audioObj: null
+                };
+                if (nativeType === 'task') {
+                  const restoredTask = {
+                    ...restoredBase,
+                    title: nat.label || 'Task'
+                  };
+                  tasks.push(restoredTask);
+                  syncNativeRepeatDays(restoredTask);
+                  changedTasks = true;
+                } else {
+                  const isUploadedAudio = nativeType === 'upload' || nativeType === 'file';
+                  const restoredAlarm = {
+                    ...restoredBase,
+                    label: nat.label || 'Alarm',
+                    message: nat.text || nat.label || 'Alarm',
+                    ttsText: nat.text || nat.label || 'Alarm',
+                    mode: isUploadedAudio ? 'upload' : 'tts',
+                    audioData: null
+                  };
+                  alarms.push(restoredAlarm);
+                  syncNativeRepeatDays(restoredAlarm);
+                  changedAlarms = true;
                 }
                 return;
               }
@@ -6352,12 +6847,13 @@ function initVoiceClockApp() {
                   localAlarm.snoozedUntil = natSnooze;
                   localAlarm.ringing = false;
                   changedAlarms = true;
-                } else if (!nat.snoozedUntil && localAlarm.snoozedUntil && localAlarm.snoozedUntil <= Date.now()) {
+                } else if (localAlarm.snoozedUntil && (!nat.snoozedUntil || natSnooze <= Date.now())) {
                   localAlarm.snoozedUntil = null;
                   changedAlarms = true;
                 }
                 const natTrigger = Number(nat.triggerTime);
-                if (!isNaN(natTrigger) && natTrigger > Date.now() && localAlarm.time.getTime() < Date.now()) {
+                const localAlarmTimeMs = localAlarm.time instanceof Date ? localAlarm.time.getTime() : new Date(localAlarm.time).getTime();
+                if (!isNaN(natTrigger) && natTrigger > Date.now() && localAlarmTimeMs < Date.now()) {
                   localAlarm.time = new Date(natTrigger);
                   localAlarm.ringing = false;
                   localAlarm.snoozedUntil = null;
@@ -6374,7 +6870,7 @@ function initVoiceClockApp() {
                   localTask.snoozedUntil = natSnooze;
                   localTask.ringing = false;
                   changedTasks = true;
-                } else if (!nat.snoozedUntil && localTask.snoozedUntil && localTask.snoozedUntil <= Date.now()) {
+                } else if (localTask.snoozedUntil && (!nat.snoozedUntil || natSnooze <= Date.now())) {
                   localTask.snoozedUntil = null;
                   changedTasks = true;
                 }
@@ -6945,6 +7441,7 @@ function initVoiceClockApp() {
           newTask.intervalMs || 0
         );
       }
+      syncNativeRepeatDays(newTask);
       renderTasks();
 
       // Send acceptance response back to sender
@@ -7038,19 +7535,19 @@ function initVoiceClockApp() {
     const voice = voiceSelect ? voiceSelect.value : 'female_1';
 
     if (!targetVcId) {
-      alert(isHi ? 'कृपया प्राप्तकर्ता का VC ID दर्ज करें' : 'Please enter recipient VC ID');
+      showValidationError(isHi ? 'कृपया प्राप्तकर्ता का VC ID दर्ज करें' : 'Please enter recipient VC ID');
       return;
     }
     if (vcAccount && targetVcId === vcAccount.vcId) {
-      alert(isHi ? 'आप स्वयं को रिमाइंडर नहीं भेज सकते। कृपया परिवार या मित्र का VC ID दर्ज करें।' : 'You cannot send a reminder to yourself. Please enter your family or friend\'s VC ID.');
+      showValidationError(isHi ? 'आप स्वयं को रिमाइंडर नहीं भेज सकते। कृपया परिवार या मित्र का VC ID दर्ज करें।' : 'You cannot send a reminder to yourself. Please enter your family or friend\'s VC ID.');
       return;
     }
     if (!title) {
-      alert(isHi ? 'कृपया रिमाइंडर संदेश दर्ज करें' : 'Please enter reminder message');
+      showValidationError(isHi ? 'कृपया रिमाइंडर संदेश दर्ज करें' : 'Please enter reminder message');
       return;
     }
     if (!dtVal) {
-      alert(isHi ? 'कृपया दिनांक और समय चुनें' : 'Please select date & time');
+      showValidationError(isHi ? 'कृपया दिनांक और समय चुनें' : 'Please select date & time');
       return;
     }
 
@@ -7226,6 +7723,7 @@ function initVoiceClockApp() {
             newTask.intervalMs || 0
           );
         }
+        syncNativeRepeatDays(newTask);
         renderTasks();
 
         addLog(isHi 

@@ -211,6 +211,19 @@ button:active {
   width: 100%;
 }
 
+/* Hide the native empty datetime segments while the custom prompt is visible. */
+.date-wrapper.show-fake-placeholder input::-webkit-datetime-edit,
+.date-wrapper.show-fake-placeholder input::-webkit-datetime-edit-fields-wrapper,
+.date-wrapper.show-fake-placeholder input::-webkit-datetime-edit-text,
+.date-wrapper.show-fake-placeholder input::-webkit-datetime-edit-month-field,
+.date-wrapper.show-fake-placeholder input::-webkit-datetime-edit-day-field,
+.date-wrapper.show-fake-placeholder input::-webkit-datetime-edit-year-field,
+.date-wrapper.show-fake-placeholder input::-webkit-datetime-edit-hour-field,
+.date-wrapper.show-fake-placeholder input::-webkit-datetime-edit-minute-field,
+.date-wrapper.show-fake-placeholder input::-webkit-datetime-edit-ampm-field {
+  color: transparent;
+}
+
 .fake-placeholder {
   position: absolute;
   left: 12px;
@@ -219,6 +232,71 @@ button:active {
   color: var(--muted);
   pointer-events: none;
   font-size: 14px;
+}
+
+.alarm-form-mode-tabs {
+  position: relative;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 4px;
+  padding: 4px;
+  margin: 0 0 16px;
+  border: 1px solid var(--card-border);
+  border-radius: 12px;
+  background: var(--item-bg);
+  overflow: hidden;
+}
+
+.alarm-form-mode-indicator {
+  position: absolute;
+  z-index: 0;
+  inset: 4px auto 4px 4px;
+  width: calc(50% - 6px);
+  border-radius: 9px;
+  background: var(--accent);
+  transition: transform 220ms ease;
+}
+
+#alarmFormView[data-alarm-mode="advanced"] .alarm-form-mode-indicator {
+  transform: translateX(calc(100% + 4px));
+}
+
+.alarm-form-mode-btn {
+  position: relative;
+  z-index: 1;
+  margin: 0;
+  padding: 10px 12px;
+  background: transparent;
+  color: var(--muted);
+  border: 0;
+  border-radius: 9px;
+  transition: color 180ms ease;
+}
+
+.alarm-form-mode-btn.active {
+  color: #023;
+}
+
+.alarm-form-fields.mode-slide-from-right {
+  animation: alarmModeSlideFromRight 230ms ease-out;
+}
+
+.alarm-form-fields.mode-slide-from-left {
+  animation: alarmModeSlideFromLeft 230ms ease-out;
+}
+
+@keyframes alarmModeSlideFromRight {
+  from { opacity: 0.45; transform: translateX(18px); }
+  to { opacity: 1; transform: translateX(0); }
+}
+
+@keyframes alarmModeSlideFromLeft {
+  from { opacity: 0.45; transform: translateX(-18px); }
+  to { opacity: 1; transform: translateX(0); }
+}
+
+.alarm-casual-time-wrap {
+  margin: 0 0 10px;
 }
 
 .hidden {
@@ -238,6 +316,14 @@ button:active {
   color: var(--muted, #94a3b8);
   font-weight: 500;
   text-align: left;
+}
+
+.snooze-mode-setting {
+  width: 100%;
+  margin-top: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
 }
 
 .voice-select-row {
@@ -1218,6 +1304,95 @@ body.light .tab-btn.active {
   font-weight: 500;
   box-shadow: 0 4px 14px rgba(0, 0, 0, 0.3);
   animation: toastIn 0.25s ease;
+}
+
+.validation-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 100100;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  background: rgba(3, 10, 17, 0.68);
+  -webkit-backdrop-filter: blur(7px);
+  backdrop-filter: blur(7px);
+  animation: validationBackdropIn 160ms ease-out;
+}
+
+.validation-dialog {
+  width: min(100%, 390px);
+  padding: 26px 24px 22px;
+  border: 1px solid rgba(148, 163, 184, 0.28);
+  border-radius: 20px;
+  background: #132638;
+  color: #f5f7fa;
+  box-shadow: 0 22px 70px rgba(0, 0, 0, 0.45);
+  text-align: center;
+  animation: validationDialogIn 190ms ease-out;
+}
+
+.validation-dialog-icon {
+  display: grid;
+  place-items: center;
+  width: 46px;
+  height: 46px;
+  margin: 0 auto 14px;
+  border: 1px solid rgba(232, 166, 75, 0.38);
+  border-radius: 50%;
+  background: rgba(232, 166, 75, 0.14);
+  color: #f2bd6b;
+  font-size: 25px;
+  font-weight: 700;
+}
+
+.validation-dialog-title {
+  margin: 0;
+  color: inherit;
+  font-size: 20px;
+  line-height: 1.3;
+}
+
+.validation-dialog-message {
+  margin: 10px 0 22px;
+  color: #c5d0d9;
+  font-size: 15px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.validation-dialog-button {
+  min-width: 112px;
+  padding: 11px 20px;
+  border: 0;
+  border-radius: 11px;
+  background: var(--accent, #54d6c7);
+  color: #092027;
+  font-size: 15px;
+  font-weight: 700;
+}
+
+.validation-dialog-button:focus-visible {
+  outline: 3px solid rgba(255, 255, 255, 0.9);
+  outline-offset: 3px;
+}
+
+body.light .validation-dialog {
+  background: #ffffff;
+  color: #152435;
+}
+
+body.light .validation-dialog-message {
+  color: #536273;
+}
+
+@keyframes validationBackdropIn {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@keyframes validationDialogIn {
+  from { opacity: 0; transform: translateY(8px) scale(0.98); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
 }
 
 @keyframes toastIn {

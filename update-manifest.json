@@ -1,37 +1,24 @@
 {
-  "latestVersion": "1.0.0",
+  "latestVersion": "1.1.1",
   "minSupportedVersion": "1.0.0",
-  "releaseDate": "September 29, 2026",
-  "releaseDate_hi": "29 सितंबर 2026",
-  "type": "foundation",
-  "type_hi": "आधिकारिक प्रारंभिक संस्करण",
+  "releaseDate": "December 29, 2026",
+  "releaseDate_hi": "29 दिसंबर 2026",
+  "type": "feature",
+  "type_hi": "फीचर और विश्वसनीयता अपडेट",
   "releaseNotes": [
-    "Official Foundation Release (v1.0.0)",
-    "Strict 100% complete language separation (English / Hindi)",
-    "Voice & exact time alarms with lockscreen ringing",
-    "Task manager with spoken voice reminders",
-    "Interactive slide-to-snooze and dismiss slider",
-    "Repetition days (Sunday to Saturday) with mutual exclusivity",
-    "Edit alarm and task history directly from cards",
-    "Persistent stopwatch history and lap restoration",
-    "Hardware volume & power button actions",
-    "Repeated timer vibration during alarm ringing",
-    "World time zones with auto geolocation sync"
+    "Choose exact snooze timing or the next scheduled interval boundary",
+    "Keep the next repeat time visible for repeating alarms and tasks",
+    "Improve uploaded alarm audio playback",
+    "Hide interval repetition controls for Casual alarms"
   ],
   "releaseNotes_hi": [
-    "आधिकारिक प्रारंभिक संस्करण (v1.0.0)",
-    "पूर्ण और सटीक भाषा अलगाव (अंग्रेजी / हिंदी)",
-    "स्मार्ट वॉयस और सटीक अलार्म लॉकस्क्रीन रिंगिंग के साथ",
-    "वॉयस संदेश के साथ कार्य स्मरण",
-    "स्नूज़ और बंद करने के लिए इंटरैक्टिव स्लाइडर",
-    "रविवार से शनिवार पुनरावृत्ति दिन",
-    "इतिहास से अलार्म और कार्य सीधे संपादित करने की सुविधा",
-    "स्टॉपवॉच लैप इतिहास के साथ",
-    "वॉल्यूम और पावर बटन से स्नूज़ और बंद करने का नियंत्रण",
-    "अलार्म बजने के दौरान टाइमर कंपन",
-    "विश्व समय क्षेत्र और स्वचालित पहचान"
+    "स्नूज़ दबाने के समय से गिनें या अगले निर्धारित अंतराल पर बजाएं",
+    "दोहराने वाले अलार्म और कार्य का अगला समय दिखाई देता रहे",
+    "अपलोड किए गए अलार्म ऑडियो का प्लेबैक बेहतर",
+    "कैज़ुअल अलार्म में अंतराल दोहराव विकल्प छिपाएं"
   ],
-  "downloadSize": "Base Release",
-  "downloadSize_hi": "मूल संस्करण",
-  "bundleVersion": 100
+  "downloadUrl": "https://github.com/Abhimanyu-Singh27/Voice_Clock/releases/download/v1.1.1/VoiceClock-v1.1.1.apk",
+  "downloadSize": "~10 MB",
+  "downloadSize_hi": "~10 MB",
+  "bundleVersion": 111
 }

@@ -66,7 +66,7 @@
       <!-- Starting Screen: History / List View (matches alarm_image.jpeg) -->
       <div id="alarmListView" class="tab-view-container">
         <header class="tab-header">
-          <h1 class="voice-clock-brand" id="alarmBrandTitle">Voice Clock</h1>
+          <h1 class="voice-clock-brand" id="alarmBrandTitle">VOICE Clock</h1>
           <button class="settings-icon-btn open-settings-btn" title="Settings" aria-label="Settings">
             <svg class="gear-svg" viewBox="0 0 24 24" width="26" height="26">
               <path fill="currentColor" d="M19.14 12.94c.04-.3.06-.61.06-.94 0-.32-.02-.64-.07-.94l2.03-1.58a.49.49 0 0 0 .12-.61l-1.92-3.32a.488.488 0 0 0-.59-.22l-2.39.96c-.5-.38-1.03-.7-1.62-.94l-.36-2.54a.484.484 0 0 0-.48-.41h-3.84c-.24 0-.43.17-.47.41l-.36 2.54c-.59.24-1.13.57-1.62.94l-2.39-.96c-.22-.08-.47 0-.59.22L2.74 8.87c-.12.21-.08.47.12.61l2.03 1.58c-.05.3-.09.63-.09.94s.02.64.07.94l-2.03 1.58a.49.49 0 0 0-.12.61l1.92 3.32c.12.22.37.29.59.22l2.39-.96c.5.38 1.03.7 1.62.94l.36 2.54c.05.24.24.41.48.41h3.84c.24 0 .44-.17.47-.41l.36-2.54c.59-.24 1.13-.56 1.62-.94l2.39.96c.22.08.47 0 .59-.22l1.92-3.32c.12-.22.07-.47-.12-.61l-2.01-1.58zM12 15.6c-1.98 0-3.6-1.62-3.6-3.6s1.62-3.6 3.6-3.6 3.6 1.62 3.6 3.6-1.62 3.6-3.6 3.6z"/>
@@ -98,7 +98,18 @@
         </header>
 
         <div class="card form-card">
-          <div class="date-wrapper">
+          <div id="alarmFormModeTabs" class="alarm-form-mode-tabs" role="tablist" aria-label="Alarm setup type">
+            <span class="alarm-form-mode-indicator" aria-hidden="true"></span>
+            <button id="alarmCasualModeBtn" class="alarm-form-mode-btn active" type="button" role="tab" aria-selected="true">Casual</button>
+            <button id="alarmAdvancedModeBtn" class="alarm-form-mode-btn" type="button" role="tab" aria-selected="false">Advanced</button>
+          </div>
+
+          <div id="alarmFormFields" class="alarm-form-fields" data-alarm-mode="casual">
+          <div id="alarmCasualTimeWrap" class="alarm-casual-time-wrap">
+            <label class="voice-select-label" for="alarmCasualTime">Alarm time</label>
+            <input id="alarmCasualTime" type="time" class="adjstwdth localdatetime">
+          </div>
+          <div id="alarmAdvancedDateWrap" class="date-wrapper hidden">
             <input id="alarmDate" type="datetime-local" class="adjstwdth localdatetime">
             <span class="fake-placeholder" id="alarmDatePlaceholder">Set Time and Date</span>
           </div>
@@ -121,6 +132,7 @@
               </button>
             </div>
           </div>
+          <div id="alarmAdvancedRepeatControls">
           <select id="alarmRepeat">
             <option value="once">Select Repetition Time (Optional)</option>
             <option value="once">Once</option>
@@ -134,6 +146,7 @@
           <div id="alarmCustomBox" style="display:none; margin-top:10px;">
             <input id="alarmCustomHours" type="number" placeholder="Hours" min="0">
             <input id="alarmCustomMinutes" type="number" placeholder="Minutes (Optional)" min="0">
+          </div>
           </div>
           <div class="repeat-days-group" id="alarmRepeatDaysGroup">
             <label class="repeat-days-label" id="alarmRepeatDaysLabel">Repeat on days:</label>
@@ -154,7 +167,15 @@
             <option class="option-bgc adjstwdth" value="upload">Uploaded Audio</option>
           </select>
           <input type="file" id="uploadTune" class="adjstwdth" accept="audio/*" style="display:none;">
+          <div class="snooze-mode-setting">
+            <label class="voice-select-label" for="alarmSnoozeMode" id="alarmSnoozeModeLabel">How Snooze works</label>
+            <select id="alarmSnoozeMode" class="option-bgc adjstwdth">
+              <option value="scheduled">Exact scheduled time</option>
+              <option value="from_now">Exact snooze time</option>
+            </select>
+          </div>
           <button id="setAlarmBtn" class="btn primary-btn">Set Alarm</button>
+          </div>
         </div>
       </div>
 
@@ -193,18 +214,20 @@
               </button>
             </div>
           </div>
-          <select id="editAlarmRepeat">
-            <option value="once">Once</option>
-            <option value="1 min">Every 1 min</option>
-            <option value="10 min">Every 10 min</option>
-            <option value="1 hr">Every 1 hour</option>
-            <option value="5 hr">Every 5 hours</option>
-            <option value="custom">Custom Interval</option>
-          </select>
+          <div id="editAlarmAdvancedRepeatControls">
+            <select id="editAlarmRepeat">
+              <option value="once">Once</option>
+              <option value="1 min">Every 1 min</option>
+              <option value="10 min">Every 10 min</option>
+              <option value="1 hr">Every 1 hour</option>
+              <option value="5 hr">Every 5 hours</option>
+              <option value="custom">Custom Interval</option>
+            </select>
 
-          <div id="editAlarmCustomBox" style="display:none; margin-top:10px;">
-            <input id="editAlarmCustomHours" type="number" placeholder="Hours" min="0">
-            <input id="editAlarmCustomMinutes" type="number" placeholder="Minutes (Optional)" min="0">
+            <div id="editAlarmCustomBox" style="display:none; margin-top:10px;">
+              <input id="editAlarmCustomHours" type="number" placeholder="Hours" min="0">
+              <input id="editAlarmCustomMinutes" type="number" placeholder="Minutes (Optional)" min="0">
+            </div>
           </div>
 
           <div class="repeat-days-group" id="editAlarmRepeatDaysGroup">
@@ -219,6 +242,14 @@
               <button type="button" class="day-pill" data-day="6" title="Saturday">S</button>
             </div>
             <div class="repeat-days-hint" id="editAlarmRepeatDaysHint">Select days of the week</div>
+          </div>
+
+          <div class="snooze-mode-setting">
+            <label class="voice-select-label" for="editAlarmSnoozeMode" id="editAlarmSnoozeModeLabel">How Snooze works</label>
+            <select id="editAlarmSnoozeMode" class="option-bgc adjstwdth">
+              <option value="scheduled">Exact scheduled time</option>
+              <option value="from_now">Exact snooze time</option>
+            </select>
           </div>
 
           <select id="editMode">
@@ -309,7 +340,6 @@
             <input id="customHours" type="number" placeholder="Hours" min="0">
             <input id="customMinutes" type="number" placeholder="Minutes (Optional)" min="0">
           </div>
-
           <div class="repeat-days-group" id="taskRepeatDaysGroup">
             <label class="repeat-days-label" id="taskRepeatDaysLabel">Repeat on days:</label>
             <div class="day-pills-row" id="taskDayPills">
@@ -324,6 +354,13 @@
             <div class="repeat-days-hint" id="taskRepeatDaysHint">Select days of the week</div>
           </div>
 
+          <div class="snooze-mode-setting">
+            <label class="voice-select-label" for="taskSnoozeMode" id="taskSnoozeModeLabel">How Snooze works</label>
+            <select id="taskSnoozeMode" class="option-bgc adjstwdth">
+              <option value="scheduled">Exact scheduled time</option>
+              <option value="from_now">Exact snooze time</option>
+            </select>
+          </div>
           <button id="addTask" class="btn primary-btn">Add Task</button>
         </div>
       </div>
@@ -391,6 +428,13 @@
             <div class="repeat-days-hint" id="editTaskRepeatDaysHint">Select days of the week</div>
           </div>
 
+          <div class="snooze-mode-setting">
+            <label class="voice-select-label" for="editTaskSnoozeMode" id="editTaskSnoozeModeLabel">How Snooze works</label>
+            <select id="editTaskSnoozeMode" class="option-bgc adjstwdth">
+              <option value="scheduled">Exact scheduled time</option>
+              <option value="from_now">Exact snooze time</option>
+            </select>
+          </div>
           <div class="edit-action-row" style="display:flex;gap:10px;margin-top:16px;">
             <button id="saveEditTaskBtn" class="btn primary-btn" style="flex:2;">Save Changes</button>
             <button id="deleteEditTaskBtn" class="btn danger-btn" style="flex:1;">Delete</button>
@@ -1845,13 +1889,13 @@
       }
     });
 
-    // 3. Clear any stale OTA data from previous tests so v1.1.0 runs 100% clean
+    // 3. Clear any stale OTA data from previous tests so v1.1.1 runs 100% clean
     try {
       var otaVer = localStorage.getItem('vc_installed_version');
       if (!otaVer || otaVer === '1.0.0' || String(otaVer).startsWith('2.')) {
         localStorage.removeItem('vc_ota_js');
         localStorage.removeItem('vc_ota_css');
-        localStorage.setItem('vc_installed_version', '1.1.0');
+        localStorage.setItem('vc_installed_version', '1.1.1');
       } else {
         var otaCss = localStorage.getItem('vc_ota_css');
         if (otaCss && otaCss.length > 20) {

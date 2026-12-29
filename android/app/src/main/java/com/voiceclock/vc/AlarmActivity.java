@@ -29,6 +29,8 @@ import java.util.Locale;
 
 public class AlarmActivity extends AppCompatActivity {
 
+    public static volatile boolean isShowingAlarmScreen = false;
+
     private String alarmId;
     private String label;
     private String type;
@@ -46,6 +48,7 @@ public class AlarmActivity extends AppCompatActivity {
     private long createTimestamp = 0;
     private long intervalMs = 0;
     private boolean hasGainedFocus = false;
+    private boolean actionHandled = false;
 
     @Override
     public void onWindowFocusChanged(boolean hasFocus) {
@@ -57,9 +60,11 @@ public class AlarmActivity extends AppCompatActivity {
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
+        super.onCreate(savedInstanceState);
+        isShowingAlarmScreen = true;
         createTimestamp = System.currentTimeMillis();
 
-        // 1. Forcefully wake up screen and show over keyguard/lockscreen
+        // 1. Forcefully wake up screen and display UI directly over lockscreen
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
             setShowWhenLocked(true);
             setTurnScreenOn(true);
@@ -86,13 +91,11 @@ public class AlarmActivity extends AppCompatActivity {
             } catch (Exception ignored) {}
         }
 
-        super.onCreate(savedInstanceState);
         setContentView(R.layout.activity_alarm);
 
         alarmId = getIntent().getStringExtra("alarmId");
-        if (alarmId != null && !AlarmPreferences.isAlarmActive(this, alarmId)) {
-            Log.w("VOICE_CLOCK", "AlarmActivity: Alarm " + alarmId + " is not active or has been deleted. Dismissing immediately!");
-            AlarmPreferences.cancelAllAlarmIntents(this, alarmId);
+        if (alarmId != null && AlarmPreferences.isAlarmPermanentlyDeleted(this, alarmId)) {
+            Log.w("VOICE_CLOCK", "AlarmActivity: Alarm " + alarmId + " is blacklisted/deleted. Dismissing immediately!");
             finishAlarmActivitySilently();
             return;
         }
@@ -121,16 +124,20 @@ public class AlarmActivity extends AppCompatActivity {
             e.printStackTrace();
         }
 
-        // 3. Start repeating vibration if enabled in user settings
+        // 3. Start repeating vibration for alarm
         if (AlarmPreferences.isTimerVibrate(this)) {
             try {
                 vibrator = (Vibrator) getSystemService(Context.VIBRATOR_SERVICE);
-                if (vibrator != null) {
-                    long[] pattern = { 0, 800, 800 };
+                if (vibrator != null && vibrator.hasVibrator()) {
+                    long[] pattern = { 0, 800, 600 };
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                        vibrator.vibrate(VibrationEffect.createWaveform(pattern, 1));
+                        android.media.AudioAttributes audioAttributes = new android.media.AudioAttributes.Builder()
+                                .setUsage(android.media.AudioAttributes.USAGE_ALARM)
+                                .setContentType(android.media.AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                                .build();
+                        vibrator.vibrate(VibrationEffect.createWaveform(pattern, 0), audioAttributes);
                     } else {
-                        vibrator.vibrate(pattern, 1);
+                        vibrator.vibrate(pattern, 0);
                     }
                 }
             } catch (Exception e) {
@@ -212,7 +219,7 @@ public class AlarmActivity extends AppCompatActivity {
             private float startX = 0f;
             private float currentX = 0f;
             private boolean isDragging = false;
-            private final float thresholdDp = 55f;
+            private final float thresholdDp = 40f;
             private final float maxDragDp = 95f;
 
             @Override
@@ -261,9 +268,9 @@ public class AlarmActivity extends AppCompatActivity {
                         return true;
 
                     case MotionEvent.ACTION_UP:
-                    case MotionEvent.ACTION_CANCEL:
                         if (!isDragging) return false;
                         isDragging = false;
+                        currentX = event.getRawX();
                         float finalDelta = currentX - startX;
 
                         if (finalDelta <= -threshold) {
@@ -275,6 +282,14 @@ public class AlarmActivity extends AppCompatActivity {
                             btnSnooze.animate().scaleX(1f).scaleY(1f).alpha(1f).setDuration(220).start();
                             btnDismiss.animate().scaleX(1f).scaleY(1f).alpha(1f).setDuration(220).start();
                         }
+                        return true;
+
+                    case MotionEvent.ACTION_CANCEL:
+                        if (!isDragging) return false;
+                        isDragging = false;
+                        v.animate().translationX(0f).setDuration(160).start();
+                        btnSnooze.animate().scaleX(1f).scaleY(1f).alpha(1f).setDuration(160).start();
+                        btnDismiss.animate().scaleX(1f).scaleY(1f).alpha(1f).setDuration(160).start();
                         return true;
                 }
                 return false;
@@ -316,13 +331,38 @@ public class AlarmActivity extends AppCompatActivity {
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
         setIntent(intent);
+        actionHandled = false;
+        createTimestamp = System.currentTimeMillis();
+        hasGainedFocus = false;
+
         String newId = intent != null ? intent.getStringExtra("alarmId") : null;
         if (newId != null && !AlarmPreferences.isAlarmActive(this, newId)) {
-            Log.w("VOICE_CLOCK", "AlarmActivity onNewIntent: Alarm " + newId + " is deleted or inactive. Finishing!");
-            AlarmPreferences.cancelAllAlarmIntents(this, newId);
-            finishAlarmActivitySilently();
-            return;
+            AlarmPreferences.SavedAlarm sa = AlarmPreferences.getAlarm(this, newId);
+            if (sa == null && (intent == null || intent.getStringExtra("label") == null)) {
+                Log.w("VOICE_CLOCK", "AlarmActivity onNewIntent: Alarm " + newId + " is deleted or inactive. Finishing!");
+                finishAlarmActivitySilently();
+                return;
+            }
         }
+
+        // Reacquire screen wake lock with ACQUIRE_CAUSES_WAKEUP to forcefully wake sleeping display
+        PowerManager pm = (PowerManager) getSystemService(Context.POWER_SERVICE);
+        if (pm != null) {
+            try {
+                if (activityWakeLock != null && activityWakeLock.isHeld()) {
+                    activityWakeLock.release();
+                }
+                activityWakeLock = pm.newWakeLock(
+                        PowerManager.SCREEN_BRIGHT_WAKE_LOCK
+                                | PowerManager.ACQUIRE_CAUSES_WAKEUP
+                                | PowerManager.ON_AFTER_RELEASE,
+                        "VoiceClock:AlarmActivityWake"
+                );
+                activityWakeLock.setReferenceCounted(false);
+                activityWakeLock.acquire(120000);
+            } catch (Exception ignored) {}
+        }
+
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
             setShowWhenLocked(true);
             setTurnScreenOn(true);
@@ -333,7 +373,43 @@ public class AlarmActivity extends AppCompatActivity {
                         | WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
                         | WindowManager.LayoutParams.FLAG_ALLOW_LOCK_WHILE_SCREEN_ON
         );
+
         updateAlarmData(intent);
+        updateTimeDisplay();
+
+        // Ensure AlarmService is running to play voice TTS / audio and maintain notification
+        try {
+            Intent serviceIntent = new Intent(this, AlarmService.class);
+            serviceIntent.setAction("START_ALARM");
+            if (intent != null && intent.getExtras() != null) {
+                serviceIntent.putExtras(intent.getExtras());
+            }
+            ContextCompat.startForegroundService(this, serviceIntent);
+        } catch (Exception e) {
+            e.printStackTrace();
+        }
+
+        // Restart repeating vibration if enabled
+        if (AlarmPreferences.isTimerVibrate(this)) {
+            try {
+                if (vibrator != null) {
+                    vibrator.cancel();
+                }
+                vibrator = (Vibrator) getSystemService(Context.VIBRATOR_SERVICE);
+                if (vibrator != null && vibrator.hasVibrator()) {
+                    long[] pattern = { 0, 800, 600 };
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                        android.media.AudioAttributes audioAttributes = new android.media.AudioAttributes.Builder()
+                                .setUsage(android.media.AudioAttributes.USAGE_ALARM)
+                                .setContentType(android.media.AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                                .build();
+                        vibrator.vibrate(VibrationEffect.createWaveform(pattern, 0), audioAttributes);
+                    } else {
+                        vibrator.vibrate(pattern, 0);
+                    }
+                }
+            } catch (Exception ignored) {}
+        }
     }
 
     private void updateAlarmData(Intent intent) {
@@ -401,11 +477,31 @@ public class AlarmActivity extends AppCompatActivity {
     private void updateTimeDisplay() {
         if (clockView != null) {
             SimpleDateFormat sdf = new SimpleDateFormat("hh:mm", Locale.getDefault());
-            clockView.setText(sdf.format(new Date()));
+            long triggerTime = 0L;
+            if (alarmId != null) {
+                AlarmPreferences.SavedAlarm sa = AlarmPreferences.getAlarm(this, alarmId);
+                if (sa != null) {
+                    boolean snoozedTrigger = getIntent() != null
+                            && getIntent().getBooleanExtra("isSnoozedTrigger", false);
+                    triggerTime = snoozedTrigger && sa.originalTriggerTime > 0L
+                            ? sa.originalTriggerTime : sa.triggerTime;
+                }
+            }
+            if (triggerTime <= 0 && getIntent() != null) {
+                triggerTime = getIntent().getLongExtra("triggerTime", 0L);
+            }
+            if (triggerTime > 0) {
+                clockView.setText(sdf.format(new Date(triggerTime)));
+            } else {
+                clockView.setText(sdf.format(new Date()));
+            }
         }
     }
 
     private void finishAlarmActivitySilently() {
+        // A dismiss broadcast can finish the screen as it turns off. Ignore the
+        // queued power-button screen-off event so it cannot convert dismiss to snooze.
+        actionHandled = true;
         if (vibrator != null) {
             try { vibrator.cancel(); } catch (Exception ignored) {}
         }
@@ -417,54 +513,28 @@ public class AlarmActivity extends AppCompatActivity {
     }
 
     private void performDismiss() {
+        // Ignore a queued power/volume event from the screen that just snoozed.
+        if (actionHandled) return;
+        actionHandled = true;
         if (vibrator != null) {
             try { vibrator.cancel(); } catch (Exception ignored) {}
         }
 
         // Instantly stop ringing service and cut off audio
-        try {
-            Intent stopIntent = new Intent(this, AlarmService.class);
-            stopIntent.setAction("STOP_ALARM");
-            if (alarmId != null) stopIntent.putExtra("alarmId", alarmId);
-            startService(stopIntent);
-            stopService(stopIntent);
-        } catch (Exception ignored) {}
+        AlarmService.stopRinging(this);
 
         // Cancel system notifications for this alarm
-        try {
-            NotificationManager nm = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
-            if (nm != null) {
-                nm.cancel(AlarmNotificationHelper.NOTIFICATION_ID);
-                if (alarmId != null) nm.cancel(alarmId.hashCode());
-            }
-        } catch (Exception ignored) {}
+        AlarmNotificationHelper.cancelAlarmNotification(this, alarmId);
 
         if (alarmId != null) {
             AlarmPreferences.recordPendingAction(this, alarmId, "dismiss");
-            // Standard Clock App behavior: Advance to tomorrow at exact same hour:minute (or next interval)
-            AlarmPreferences.SavedAlarm sa = AlarmPreferences.getAlarm(this, alarmId);
-            if (sa != null) {
-                java.util.Calendar cal = java.util.Calendar.getInstance();
-                cal.setTimeInMillis(sa.triggerTime);
-                int h = cal.get(java.util.Calendar.HOUR_OF_DAY);
-                int m = cal.get(java.util.Calendar.MINUTE);
-                java.util.Calendar next = java.util.Calendar.getInstance();
-                next.set(java.util.Calendar.HOUR_OF_DAY, h);
-                next.set(java.util.Calendar.MINUTE, m);
-                next.set(java.util.Calendar.SECOND, 0);
-                next.set(java.util.Calendar.MILLISECOND, 0);
-                if (next.getTimeInMillis() <= System.currentTimeMillis() + 60000L) {
-                    next.add(java.util.Calendar.DAY_OF_YEAR, 1);
-                }
-                long nextTrigger = next.getTimeInMillis();
-                AlarmPreferences.updateAlarmTrigger(this, alarmId, nextTrigger);
-                AlarmPreferences.scheduleAlarmClock(this, alarmId, nextTrigger, sa.label, sa.type, sa.text, sa.voice, sa.intervalMs);
-            }
+            AlarmPreferences.rescheduleNextTrigger(this, alarmId);
         }
 
         // Inform MainActivity via broadcast so in-app state updates
         try {
             Intent bIntent = new Intent("com.voiceclock.vc.ACTION_ALARM_EVENT");
+            bIntent.addFlags(Intent.FLAG_RECEIVER_FOREGROUND);
             bIntent.putExtra("action", "dismiss");
             bIntent.putExtra("alarmId", alarmId);
             bIntent.setPackage(getPackageName());
@@ -479,110 +549,56 @@ public class AlarmActivity extends AppCompatActivity {
     }
 
     private void performSnooze() {
+        if (actionHandled) return;
         if (vibrator != null) {
             try { vibrator.cancel(); } catch (Exception ignored) {}
         }
 
-        if (alarmId != null && !AlarmPreferences.isAlarmActive(this, alarmId)) {
-            Log.w("VOICE_CLOCK", "AlarmActivity performSnooze: Alarm " + alarmId + " is deleted or inactive. Aborting.");
+        if (alarmId != null && AlarmPreferences.isAlarmPermanentlyDeleted(this, alarmId)) {
+            Log.w("VOICE_CLOCK", "AlarmActivity performSnooze: Alarm " + alarmId + " is deleted. Aborting.");
             AlarmPreferences.cancelAllAlarmIntents(this, alarmId);
             finishAlarmActivitySilently();
             return;
         }
 
-        int snoozeMins = 10;
-        if (intervalMs > 0) {
-            snoozeMins = (int) Math.max(1, Math.round((double) intervalMs / 60000.0));
-        } else {
-            int defMins = AlarmPreferences.getSnoozeDuration(this);
-            if (defMins > 0) snoozeMins = defMins;
-        }
-        long trigger = System.currentTimeMillis() + (snoozeMins * 60 * 1000L);
+        int snoozeMins = intervalMs > 0
+                ? (int) Math.max(1, Math.round((double) intervalMs / 60000.0))
+                : AlarmPreferences.getSnoozeDuration(this);
+        if (snoozeMins <= 0) snoozeMins = 10;
+        long trigger = AlarmPreferences.getNextSnoozeTime(this, alarmId, System.currentTimeMillis(), snoozeMins);
+        actionHandled = true;
 
         if (alarmId != null) {
             AlarmPreferences.snoozeAlarm(this, alarmId, trigger);
             AlarmPreferences.recordPendingAction(this, alarmId, "snooze");
-        }
 
-        // Schedule next trigger directly targeting AlarmActivity so UI will guaranteed show again
-        AlarmManager am = (AlarmManager) getSystemService(Context.ALARM_SERVICE);
-        if (am != null) {
-            int reqCode = (alarmId != null) ? alarmId.hashCode() : 1001;
+            AlarmPreferences.SavedAlarm sa = AlarmPreferences.getAlarm(this, alarmId);
+            String finalLabel = (sa != null && sa.label != null) ? sa.label : label;
+            String finalType = (sa != null && sa.type != null) ? sa.type : type;
+            String finalText = (sa != null && sa.text != null) ? sa.text : text;
+            String finalVoice = (sa != null && sa.voice != null) ? sa.voice : voice;
+            long finalInterval = (sa != null && sa.intervalMs > 0) ? sa.intervalMs : intervalMs;
 
-            Intent showIntent = new Intent(this, AlarmActivity.class);
-            showIntent.setAction("com.voiceclock.vc.ACTION_ALARM_SHOW_" + (alarmId != null ? alarmId : "snooze"));
-            showIntent.putExtra("alarmId", alarmId);
-            showIntent.putExtra("label", label);
-            showIntent.putExtra("type", type);
-            showIntent.putExtra("text", text);
-            showIntent.putExtra("voice", voice);
-            showIntent.putExtra("intervalMs", intervalMs);
-            showIntent.putExtra("mode", "task".equals(type) ? "task" : "alarm");
-            showIntent.addFlags(
-                    Intent.FLAG_ACTIVITY_NEW_TASK
-                            | Intent.FLAG_ACTIVITY_CLEAR_TOP
-                            | Intent.FLAG_ACTIVITY_SINGLE_TOP
-                            | Intent.FLAG_ACTIVITY_REORDER_TO_FRONT
-            );
-
-            android.os.Bundle optionsBundle = null;
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-                android.app.ActivityOptions options = android.app.ActivityOptions.makeBasic();
-                options.setPendingIntentCreatorBackgroundActivityStartMode(android.app.ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED);
-                optionsBundle = options.toBundle();
-            }
-
-            PendingIntent showPi = PendingIntent.getActivity(
+            AlarmPreferences.scheduleSnoozedAlarm(
                     this,
-                    reqCode,
-                    showIntent,
-                    PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE,
-                    optionsBundle
+                    alarmId,
+                    trigger,
+                    finalLabel,
+                    finalType,
+                    finalText,
+                    finalVoice,
+                    finalInterval
             );
-
-            Intent broadcastIntent = new Intent(this, AlarmReceiver.class);
-            broadcastIntent.setAction("com.voiceclock.vc.ACTION_ALARM_TRIGGER_" + (alarmId != null ? alarmId : "snooze"));
-            broadcastIntent.setPackage(getPackageName());
-            if (getIntent().getExtras() != null) {
-                broadcastIntent.putExtras(getIntent().getExtras());
-            }
-            broadcastIntent.putExtra("intervalMs", intervalMs);
-
-            PendingIntent broadcastPi = PendingIntent.getBroadcast(
-                    this,
-                    reqCode,
-                    broadcastIntent,
-                    PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
-            );
-
-            try {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-                    AlarmManager.AlarmClockInfo clockInfo = new AlarmManager.AlarmClockInfo(trigger, showPi);
-                    am.setAlarmClock(clockInfo, broadcastPi);
-                } else {
-                    am.setExact(AlarmManager.RTC_WAKEUP, trigger, broadcastPi);
-                }
-            } catch (SecurityException se) {
-                try {
-                    am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, trigger, broadcastPi);
-                } catch (Exception ex) {
-                    am.set(AlarmManager.RTC_WAKEUP, trigger, broadcastPi);
-                }
-            }
         }
 
         // Instantly stop current ringing service audio
-        try {
-            Intent stopIntent = new Intent(this, AlarmService.class);
-            stopIntent.setAction("STOP_ALARM");
-            if (alarmId != null) stopIntent.putExtra("alarmId", alarmId);
-            startService(stopIntent);
-            stopService(stopIntent);
-        } catch (Exception ignored) {}
+        AlarmService.stopRinging(this);
+        AlarmNotificationHelper.cancelAlarmNotification(this, alarmId);
 
         // Inform MainActivity via broadcast
         try {
             Intent bIntent = new Intent("com.voiceclock.vc.ACTION_ALARM_EVENT");
+            bIntent.addFlags(Intent.FLAG_RECEIVER_FOREGROUND);
             bIntent.putExtra("action", "snooze");
             bIntent.putExtra("alarmId", alarmId);
             bIntent.putExtra("intervalMs", intervalMs);
@@ -624,6 +640,7 @@ public class AlarmActivity extends AppCompatActivity {
 
     @Override
     protected void onDestroy() {
+        isShowingAlarmScreen = false;
         if (activityWakeLock != null && activityWakeLock.isHeld()) {
             try { activityWakeLock.release(); } catch (Exception ignored) {}
         }

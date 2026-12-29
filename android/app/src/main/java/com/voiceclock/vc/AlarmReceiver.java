@@ -16,6 +16,10 @@ public class AlarmReceiver extends BroadcastReceiver {
     private static PowerManager.WakeLock sScreenWakeLock;
 
     public static synchronized void acquireStaticWakeLocks(Context context) {
+        acquireStaticWakeLocks(context, true);
+    }
+
+    public static synchronized void acquireStaticWakeLocks(Context context, boolean wakeScreen) {
         if (context == null) return;
         PowerManager pm = (PowerManager) context.getApplicationContext().getSystemService(Context.POWER_SERVICE);
         if (pm == null) return;
@@ -29,14 +33,17 @@ public class AlarmReceiver extends BroadcastReceiver {
                 );
                 sCpuWakeLock.setReferenceCounted(false);
             }
-            if (!sCpuWakeLock.isHeld()) {
-                sCpuWakeLock.acquire(120000); // 2 minutes
+            if (sCpuWakeLock.isHeld()) {
+                sCpuWakeLock.release();
             }
+            sCpuWakeLock.acquire(120000); // 2 minutes
         } catch (Exception e) {
             Log.w("VOICE_CLOCK", "Could not acquire CPU wakelock in AlarmReceiver", e);
         }
 
-        // 2. Screen bright wakelock with ACQUIRE_CAUSES_WAKEUP physically illuminates the screen from deep sleep
+        if (!wakeScreen) return;
+
+        // 2. Wake the display for the actual alarm/action, never for an early guard.
         try {
             if (sScreenWakeLock == null) {
                 sScreenWakeLock = pm.newWakeLock(
@@ -47,9 +54,10 @@ public class AlarmReceiver extends BroadcastReceiver {
                 );
                 sScreenWakeLock.setReferenceCounted(false);
             }
-            if (!sScreenWakeLock.isHeld()) {
-                sScreenWakeLock.acquire(45000); // 45 seconds
+            if (sScreenWakeLock.isHeld()) {
+                sScreenWakeLock.release();
             }
+            sScreenWakeLock.acquire(15000); // 15 seconds
         } catch (Exception e) {
             Log.w("VOICE_CLOCK", "Could not acquire screen wakelock in AlarmReceiver", e);
         }
@@ -71,36 +79,89 @@ public class AlarmReceiver extends BroadcastReceiver {
     @Override
     public void onReceive(Context context, Intent intent) {
         if (intent == null) return;
-
         String alarmId = intent.getStringExtra("alarmId");
-        if (alarmId != null && !AlarmPreferences.isAlarmActive(context, alarmId)) {
-            Log.w("VOICE_CLOCK", "AlarmReceiver: Alarm " + alarmId + " is deleted or inactive. Canceling residual intents and ignoring.");
-            AlarmPreferences.cancelAllAlarmIntents(context, alarmId);
+        String action = intent.getAction();
+        boolean isPrewake = action != null && action.startsWith("com.voiceclock.vc.ACTION_ALARM_PREWAKE_");
+        acquireStaticWakeLocks(context, !isPrewake);
+
+        if (isPrewake) {
+            if (alarmId != null && AlarmPreferences.isAlarmActive(context, alarmId)
+                    && !AlarmPreferences.isAlarmPermanentlyDeleted(context, alarmId)) {
+                Log.d("VOICE_CLOCK", "AlarmReceiver: Early wake guard received for " + alarmId);
+                AlarmWakeGuardService.arm(context, intent);
+            } else {
+                Log.d("VOICE_CLOCK", "AlarmReceiver: Ignoring inactive wake guard for " + alarmId);
+            }
             releaseStaticWakeLocks();
             return;
         }
 
-        // Guarantee CPU & screen hardware wake up instantly even if device is in deep Doze mode
-        acquireStaticWakeLocks(context);
+        // 1. HANDLE DISMISS ACTION (e.g. from notification "Dismiss" button)
+        if (action != null && action.startsWith("com.voiceclock.vc.ACTION_DISMISS_")) {
+            Log.d("VOICE_CLOCK", "AlarmReceiver: Dismiss action received from notification for " + alarmId);
 
-        // If this is a Snooze trigger action from notification
-        long snoozeTrigger = intent.getLongExtra("snoozeTrigger", 0);
-        if (snoozeTrigger > System.currentTimeMillis()) {
-            if (alarmId != null && !AlarmPreferences.isAlarmActive(context, alarmId)) {
-                Log.w("VOICE_CLOCK", "AlarmReceiver snooze: Alarm " + alarmId + " is deleted or inactive. Aborting.");
-                AlarmPreferences.cancelAllAlarmIntents(context, alarmId);
-                releaseStaticWakeLocks();
-                return;
-            }
+            // Cancel alarm notification
+            AlarmNotificationHelper.cancelAlarmNotification(context, alarmId);
 
-            // Stop active alarm service first
-            Intent stop = new Intent(context, AlarmService.class);
-            stop.setAction("STOP_ALARM");
-            context.startService(stop);
+            // Stop active alarm service safely
+            AlarmService.stopRinging(context);
 
             // Close any open AlarmActivity
             try {
                 Intent dismissAct = new Intent("com.voiceclock.vc.ACTION_DISMISS_ALARM_ACTIVITY");
+                dismissAct.addFlags(Intent.FLAG_RECEIVER_FOREGROUND);
+                dismissAct.setPackage(context.getPackageName());
+                context.sendBroadcast(dismissAct);
+            } catch (Exception ignored) {}
+
+            // Reschedule next trigger for interval repeating alarm or tomorrow
+            if (alarmId != null) {
+                AlarmPreferences.recordPendingAction(context, alarmId, "dismiss");
+                AlarmPreferences.rescheduleNextTrigger(context, alarmId);
+            }
+
+            // Notify MainActivity so in-app state updates
+            try {
+                Intent bIntent = new Intent("com.voiceclock.vc.ACTION_ALARM_EVENT");
+                bIntent.addFlags(Intent.FLAG_RECEIVER_FOREGROUND);
+                bIntent.putExtra("action", "dismiss");
+                bIntent.putExtra("alarmId", alarmId);
+                bIntent.setPackage(context.getPackageName());
+                context.sendBroadcast(bIntent);
+            } catch (Exception ignored) {}
+
+            releaseStaticWakeLocks();
+            return;
+        }
+
+        // 2. HANDLE SNOOZE ACTION (from notification "Snooze" button or snooze request)
+        boolean isSnoozeAction = (action != null && action.startsWith("com.voiceclock.vc.ACTION_SNOOZE_"))
+                || "snooze".equalsIgnoreCase(action)
+                || "snooze".equalsIgnoreCase(intent.getStringExtra("action"));
+        if (isSnoozeAction) {
+            long snoozeTrigger = intent.getLongExtra("snoozeTrigger", 0);
+            Log.d("VOICE_CLOCK", "AlarmReceiver: Snooze action received for " + alarmId);
+
+            if (snoozeTrigger <= System.currentTimeMillis()) {
+                boolean isTask = "task".equalsIgnoreCase(intent.getStringExtra("type"))
+                        || (alarmId != null && alarmId.startsWith("TSK"));
+                int defMins = isTask
+                        ? intent.getIntExtra("snoozeMins", AlarmPreferences.getSnoozeDuration(context))
+                        : AlarmPreferences.getSnoozeDuration(context);
+                snoozeTrigger = AlarmPreferences.getNextSnoozeTime(
+                        context, alarmId, System.currentTimeMillis(), defMins > 0 ? defMins : 10);
+            }
+
+            // Cancel alarm notification
+            AlarmNotificationHelper.cancelAlarmNotification(context, alarmId);
+
+            // Stop active alarm service safely
+            AlarmService.stopRinging(context);
+
+            // Close any open AlarmActivity
+            try {
+                Intent dismissAct = new Intent("com.voiceclock.vc.ACTION_DISMISS_ALARM_ACTIVITY");
+                dismissAct.addFlags(Intent.FLAG_RECEIVER_FOREGROUND);
                 dismissAct.setPackage(context.getPackageName());
                 context.sendBroadcast(dismissAct);
             } catch (Exception ignored) {}
@@ -111,140 +172,82 @@ public class AlarmReceiver extends BroadcastReceiver {
                 AlarmPreferences.recordPendingAction(context, alarmId, "snooze");
             }
 
-            // Re-schedule alarm directly targeting AlarmReceiver so UI & sound will guaranteed fire
-            AlarmManager am = (AlarmManager) context.getSystemService(Context.ALARM_SERVICE);
-            if (am != null) {
-                int requestCode = (alarmId != null) ? alarmId.hashCode() : 1001;
+            // Re-schedule snoozed alarm through centralized AlarmPreferences method
+            if (alarmId != null) {
+                AlarmPreferences.SavedAlarm sa = AlarmPreferences.getAlarm(context, alarmId);
+                String finalLabel = (sa != null && sa.label != null) ? sa.label : intent.getStringExtra("label");
+                String finalType = (sa != null && sa.type != null) ? sa.type : intent.getStringExtra("type");
+                String finalText = (sa != null && sa.text != null) ? sa.text : intent.getStringExtra("text");
+                String finalVoice = (sa != null && sa.voice != null) ? sa.voice : intent.getStringExtra("voice");
+                long finalInterval = (sa != null && sa.intervalMs > 0) ? sa.intervalMs : intent.getLongExtra("intervalMs", 0);
 
-                Intent showIntent = new Intent(context, AlarmActivity.class);
-                showIntent.setAction("com.voiceclock.vc.ACTION_ALARM_SHOW_" + (alarmId != null ? alarmId : "snooze"));
-                if (intent.getExtras() != null) {
-                    showIntent.putExtras(intent.getExtras());
-                }
-                showIntent.removeExtra("snoozeTrigger");
-                showIntent.addFlags(
-                        Intent.FLAG_ACTIVITY_NEW_TASK
-                                | Intent.FLAG_ACTIVITY_CLEAR_TOP
-                                | Intent.FLAG_ACTIVITY_SINGLE_TOP
-                                | Intent.FLAG_ACTIVITY_REORDER_TO_FRONT
-                );
-
-                android.os.Bundle optionsBundle = null;
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-                    android.app.ActivityOptions options = android.app.ActivityOptions.makeBasic();
-                    options.setPendingIntentCreatorBackgroundActivityStartMode(android.app.ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED);
-                    optionsBundle = options.toBundle();
-                }
-
-                PendingIntent showPi = PendingIntent.getActivity(
+                AlarmPreferences.scheduleSnoozedAlarm(
                         context,
-                        requestCode,
-                        showIntent,
-                        PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE,
-                        optionsBundle
+                        alarmId,
+                        snoozeTrigger,
+                        finalLabel,
+                        finalType,
+                        finalText,
+                        finalVoice,
+                        finalInterval
                 );
-
-                Intent broadcastIntent = new Intent(context, AlarmReceiver.class);
-                broadcastIntent.setAction("com.voiceclock.vc.ACTION_ALARM_TRIGGER_" + (alarmId != null ? alarmId : "snooze"));
-                broadcastIntent.setPackage(context.getPackageName());
-                if (intent.getExtras() != null) {
-                    broadcastIntent.putExtras(intent.getExtras());
-                }
-                broadcastIntent.removeExtra("snoozeTrigger");
-
-                PendingIntent broadcastPi = PendingIntent.getBroadcast(
-                        context,
-                        requestCode,
-                        broadcastIntent,
-                        PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
-                );
-
-                try {
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-                        AlarmManager.AlarmClockInfo clockInfo = new AlarmManager.AlarmClockInfo(snoozeTrigger, showPi);
-                        am.setAlarmClock(clockInfo, broadcastPi);
-                    } else {
-                        am.setExact(AlarmManager.RTC_WAKEUP, snoozeTrigger, broadcastPi);
-                    }
-                } catch (SecurityException se) {
-                    try {
-                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-                            am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, snoozeTrigger, broadcastPi);
-                        } else {
-                            am.setExact(AlarmManager.RTC_WAKEUP, snoozeTrigger, broadcastPi);
-                        }
-                    } catch (Exception ex) {
-                        try {
-                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-                                // setAndAllowWhileIdle does not require SCHEDULE_EXACT_ALARM and wakes device from Doze
-                                am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, snoozeTrigger, broadcastPi);
-                            } else {
-                                am.set(AlarmManager.RTC_WAKEUP, snoozeTrigger, broadcastPi);
-                            }
-                        } catch (Exception e3) {
-                            am.set(AlarmManager.RTC_WAKEUP, snoozeTrigger, broadcastPi);
-                        }
-                    }
-                }
             }
-            return;
-        }
 
-        // Final check before ringing
-        if (alarmId != null && !AlarmPreferences.isAlarmActive(context, alarmId)) {
-            Log.w("VOICE_CLOCK", "AlarmReceiver pre-ring: Alarm " + alarmId + " is deleted or inactive. Aborting.");
-            AlarmPreferences.cancelAllAlarmIntents(context, alarmId);
+            // Notify MainActivity so in-app state updates
+            try {
+                Intent bIntent = new Intent("com.voiceclock.vc.ACTION_ALARM_EVENT");
+                bIntent.addFlags(Intent.FLAG_RECEIVER_FOREGROUND);
+                bIntent.putExtra("action", "snooze");
+                bIntent.putExtra("alarmId", alarmId);
+                bIntent.setPackage(context.getPackageName());
+                context.sendBroadcast(bIntent);
+            } catch (Exception ignored) {}
+
             releaseStaticWakeLocks();
             return;
         }
 
+        // 3. EXACT TIME TRIGGER - RING ALARM
+        Log.d("VOICE_CLOCK", "AlarmReceiver: Triggered exact alarm for " + alarmId);
+
+        if (alarmId != null) {
+            AlarmPreferences.cancelWakeGuard(context, alarmId);
+        }
+
+        // Drop trigger ONLY if user explicitly deleted this alarm permanently
+        if (alarmId != null && AlarmPreferences.isAlarmPermanentlyDeleted(context, alarmId)) {
+            Log.w("VOICE_CLOCK", "AlarmReceiver: Alarm " + alarmId + " is blacklisted/deleted. Dropping trigger.");
+            releaseStaticWakeLocks();
+            return;
+        }
+
+        // Clean up snoozed state now that the alarm has triggered and is actively ringing
+        if (alarmId != null) {
+            AlarmPreferences.clearSnooze(context, alarmId);
+        }
+
+        // Notify first; Android launches the full-screen intent while the display is off.
+        AlarmNotificationHelper.postAlarmNotification(context, intent);
+
+        // The notification full-screen intent opens AlarmActivity while the display is off.
+        // Start the ringing foreground service immediately without a competing activity launch.
+
         // Restore any muted audio streams immediately so alarm is 100% audible
         SilentSpeechAudioHelper.restoreGlobalAudio(context);
 
-        // Pre-warm TTS engine in background so speech latency is eliminated
-        AppTtsManager.getInstance(context).init();
-
-        // 1. Start foreground alarm service for continuous audio / TTS and full-screen notification
-        Intent serviceIntent = new Intent(context, AlarmService.class);
-        serviceIntent.setAction("START_ALARM");
-        if (intent.getExtras() != null) {
-            serviceIntent.putExtras(intent.getExtras());
-        }
-        ContextCompat.startForegroundService(context, serviceIntent);
-
-        // 2. Launch full-screen AlarmActivity to turn on screen and display Snooze/Dismiss UI
-        // Since this receiver is triggered by AlarmManager.setAlarmClock, Android grants background start exemption
-        Intent alarmIntent = new Intent(context, AlarmActivity.class);
-        alarmIntent.setAction("com.voiceclock.vc.ACTION_ALARM_RING_" + ((alarmId != null) ? alarmId : System.currentTimeMillis()));
-        if (intent.getExtras() != null) {
-            alarmIntent.putExtras(intent.getExtras());
-        }
-        alarmIntent.addFlags(
-                Intent.FLAG_ACTIVITY_NEW_TASK
-                        | Intent.FLAG_ACTIVITY_CLEAR_TOP
-                        | Intent.FLAG_ACTIVITY_SINGLE_TOP
-                        | Intent.FLAG_ACTIVITY_REORDER_TO_FRONT
-        );
-
-        int reqCode = (alarmId != null) ? alarmId.hashCode() : 1001;
-
+        // STEP 3: Start foreground alarm service for continuous audio / TTS and notification management
         try {
-            android.os.Bundle optionsBundle = null;
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-                android.app.ActivityOptions options = android.app.ActivityOptions.makeBasic();
-                options.setPendingIntentBackgroundActivityStartMode(android.app.ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED);
-                optionsBundle = options.toBundle();
+            Intent serviceIntent = new Intent(context, AlarmService.class);
+            serviceIntent.setAction("START_ALARM");
+            if (intent.getExtras() != null) {
+                serviceIntent.putExtras(intent.getExtras());
             }
-            if (optionsBundle != null) {
-                context.startActivity(alarmIntent, optionsBundle);
-            } else {
-                context.startActivity(alarmIntent);
-            }
+            ContextCompat.startForegroundService(context, serviceIntent);
         } catch (Exception e) {
-            Log.w("VOICE_CLOCK", "Direct startActivity from AlarmReceiver threw exception: " + e.getMessage());
+            Log.e("VOICE_CLOCK", "AlarmReceiver: startForegroundService failed: ", e);
         }
 
-        // 4. Notify MainActivity so the in-app modal also wakes up if in foreground
+        // STEP 4: Notify MainActivity so the in-app modal also wakes up if in foreground
         try {
             Intent mainAlarmIntent = new Intent("com.voiceclock.vc.ALARM_TRIGGER");
             mainAlarmIntent.setPackage(context.getPackageName());
