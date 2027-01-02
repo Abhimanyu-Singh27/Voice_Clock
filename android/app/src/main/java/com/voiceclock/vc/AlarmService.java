@@ -21,6 +21,19 @@ public class AlarmService extends Service {
     private static final String WAKELOCK_TAG = "VoiceClock:AlarmWakeLock";
 
     private MediaPlayer mediaPlayer;
+    private MediaPlayer backupPlayer;
+    private android.media.ToneGenerator backupTone;
+    private Runnable audioWatchdog;
+    private Runnable backupToneRepeat;
+    private final Handler wakeHandler = new Handler(Looper.getMainLooper());
+    private final Runnable renewWakeLock = new Runnable() {
+        @Override public void run() {
+            if (!isRinging) return;
+            acquireWakeLocks();
+            wakeHandler.postDelayed(this, 8 * 60 * 1000L);
+        }
+    };
+    private volatile boolean ttsHasStarted;
     private PowerManager.WakeLock cpuWakeLock;
     private String currentAlarmId;
     private final Handler ttsHandler = new Handler(Looper.getMainLooper());
@@ -80,9 +93,12 @@ public class AlarmService extends Service {
     public int onStartCommand(Intent intent, int flags, int startId) {
         Log.d("VOICE_CLOCK", "AlarmService onStartCommand");
 
-        if (intent == null || intent.getAction() == null) {
-            stopSelf();
-            return START_NOT_STICKY;
+        if (intent == null) {
+            intent = AlarmTriggerQueue.peekNext(this);
+            if (intent == null) {
+                stopSelf();
+                return START_NOT_STICKY;
+            }
         }
 
         String action = intent.getAction();
@@ -103,28 +119,48 @@ public class AlarmService extends Service {
                     sendBroadcast(bIntent);
                 } catch (Exception ignored) {}
             }
-            stopAlarm();
+            stopAlarm(true);
             return START_NOT_STICKY;
         }
 
-        if (!"START_ALARM".equals(action)) {
+        if (!"START_ALARM".equals(action) && !"START_ALARM_QUEUE".equals(action)) {
+            return START_NOT_STICKY;
+        }
+
+        String requestedAlarmId = intent.getStringExtra("alarmId");
+        if ("START_ALARM".equals(action) && requestedAlarmId != null
+                && requestedAlarmId.equals(currentAlarmId) && isRinging) {
+            Log.d("VOICE_CLOCK", "AlarmService already actively ringing for " + currentAlarmId);
+            return START_STICKY;
+        }
+        if ("START_ALARM".equals(action)) {
+            AlarmTriggerQueue.enqueueIntent(this, intent);
+        }
+        if (isRinging) {
+            return START_STICKY;
+        }
+
+        intent = AlarmTriggerQueue.peekNext(this);
+        if (intent == null) {
+            stopSelf();
             return START_NOT_STICKY;
         }
 
         String newAlarmId = intent.getStringExtra("alarmId");
         if (newAlarmId != null && AlarmPreferences.isAlarmPermanentlyDeleted(this, newAlarmId)) {
-            Log.w("VOICE_CLOCK", "AlarmService: Alarm " + newAlarmId + " is deleted. Stopping service!");
-            stopAlarm();
+            Log.w("VOICE_CLOCK", "AlarmService: Removing deleted queued alarm " + newAlarmId);
+            AlarmTriggerQueue.remove(this, newAlarmId);
+            Intent next = AlarmTriggerQueue.peekNext(this);
+            if (next != null) return onStartCommand(next, flags, startId);
+            stopSelf();
             return START_NOT_STICKY;
         }
 
-        if (isRinging && currentAlarmId != null && currentAlarmId.equals(newAlarmId)) {
-            Log.d("VOICE_CLOCK", "AlarmService already actively ringing for " + currentAlarmId);
-            return START_STICKY;
-        }
-
         isRinging = true;
+        ttsHasStarted = false;
         currentAlarmId = newAlarmId;
+        wakeHandler.removeCallbacks(renewWakeLock);
+        wakeHandler.postDelayed(renewWakeLock, 8 * 60 * 1000L);
 
         // Restore all audio streams immediately so alarm sound is completely audible
         SilentSpeechAudioHelper.restoreGlobalAudio(this);
@@ -150,9 +186,20 @@ public class AlarmService extends Service {
                         AlarmNotificationHelper.createNotification(this, intent)
                 );
             }
+            AlarmHealthLog.record(this, "foreground", currentAlarmId, intent.getLongExtra("triggerTime", 0L));
         } catch (Exception e) {
+            AlarmHealthLog.record(this, "foreground_failed", currentAlarmId, 0L);
             Log.e("VOICE_CLOCK", "AlarmService startForeground failed: ", e);
         }
+
+        // Only the queue head gets a notification and activity launch. Later simultaneous
+        // triggers wait until this item is dismissed or snoozed.
+        try {
+            Intent mainAlarmIntent = new Intent("com.voiceclock.vc.ALARM_TRIGGER");
+            mainAlarmIntent.setPackage(getPackageName());
+            if (intent.getExtras() != null) mainAlarmIntent.putExtras(intent.getExtras());
+            sendBroadcast(mainAlarmIntent);
+        } catch (Exception ignored) {}
 
         // The foreground notification owns the full-screen launch; opening the activity
         // here can race notification actions and restart a dismissed alarm.
@@ -165,20 +212,17 @@ public class AlarmService extends Service {
         }
         if (silenceSecs > 0) {
             autoSilenceRunnable = () -> {
-                Log.d("VOICE_CLOCK", "Auto-silence duration reached: " + silenceSecs + "s. Rescheduling and stopping alarm.");
+                Log.d("VOICE_CLOCK", "Auto-silence duration reached");
                 if (currentAlarmId != null) {
-                    AlarmPreferences.recordPendingAction(this, currentAlarmId, "dismiss");
                     AlarmPreferences.rescheduleNextTrigger(this, currentAlarmId);
-                    try {
-                        Intent bIntent = new Intent("com.voiceclock.vc.ACTION_ALARM_EVENT");
-                        bIntent.addFlags(Intent.FLAG_RECEIVER_FOREGROUND);
-                        bIntent.putExtra("action", "dismiss");
-                        bIntent.putExtra("alarmId", currentAlarmId);
-                        bIntent.setPackage(getPackageName());
-                        sendBroadcast(bIntent);
-                    } catch (Exception ignored) {}
+                    AlarmPreferences.recordPendingAction(this, currentAlarmId, "silenced");
+                    Intent event = new Intent("com.voiceclock.vc.ACTION_ALARM_EVENT");
+                    event.setPackage(getPackageName());
+                    event.putExtra("action", "silenced");
+                    event.putExtra("alarmId", currentAlarmId);
+                    sendBroadcast(event);
                 }
-                stopAlarm();
+                stopAlarm(true);
             };
             silenceHandler.postDelayed(autoSilenceRunnable, silenceSecs * 1000L);
         }
@@ -269,11 +313,19 @@ public class AlarmService extends Service {
                 mediaPlayer.prepare();
                 mediaPlayer.setVolume(currentVolume, currentVolume);
                 mediaPlayer.start();
+                AlarmHealthLog.record(this, "file_audio_started", currentAlarmId, 0L);
             } catch (Exception e) {
+                if (mediaPlayer != null) {
+                    try { mediaPlayer.release(); } catch (Exception ignored) {}
+                    mediaPlayer = null;
+                }
+                AlarmHealthLog.record(this, "file_audio_failed", currentAlarmId, 0L);
                 Log.e("VOICE_CLOCK", "Failed to play chosen audio file", e);
+                startBackupSound();
             }
         } else if ("upload".equalsIgnoreCase(type) || "file".equalsIgnoreCase(type)) {
             Log.e("VOICE_CLOCK", "Audio mode alarm has no readable selected audio file: " + currentAlarmId);
+            startBackupSound();
         } else {
             // TTS mode (and task reminders) speak only; they never start a fallback sound.
             if (mediaPlayer != null) {
@@ -286,6 +338,14 @@ public class AlarmService extends Service {
                             ? ((label == null || label.trim().isEmpty()) ? "Alarm" : label)
                             : text;
 
+            final String audioAlarmId = currentAlarmId;
+            audioWatchdog = () -> {
+                if (isRinging && java.util.Objects.equals(audioAlarmId, currentAlarmId) && !ttsHasStarted) {
+                    Log.w("VOICE_CLOCK", "Speech did not start; playing backup alarm sound");
+                    startBackupSound();
+                }
+            };
+            ttsHandler.postDelayed(audioWatchdog, 3000L);
             AppTtsManager ttsMgr = AppTtsManager.getInstance(this);
             if (ttsMgr.isReady()) {
                 speakTtsWithDucking(speakText, selectedVoice);
@@ -300,12 +360,68 @@ public class AlarmService extends Service {
                     @Override
                     public void onError() {
                         Log.e("VOICE_CLOCK", "TTS failed to initialize for alarm");
+                        ttsHandler.post(() -> {
+                            if (isRinging && java.util.Objects.equals(audioAlarmId, currentAlarmId)) startBackupSound();
+                        });
                     }
                 });
             }
         }
 
         return START_STICKY;
+    }
+
+    private void startBackupSound() {
+        if (!isRinging || backupPlayer != null || backupTone != null) return;
+        try {
+            Uri uri = android.media.RingtoneManager.getDefaultUri(android.media.RingtoneManager.TYPE_ALARM);
+            MediaPlayer player = new MediaPlayer();
+            backupPlayer = player;
+            player.setAudioAttributes(new AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_ALARM)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION).build());
+            player.setDataSource(this, uri);
+            player.setLooping(true);
+            player.prepare();
+            player.setVolume(targetVolume, targetVolume);
+            player.start();
+            AlarmHealthLog.record(this, "backup_audio_started", currentAlarmId, 0L);
+            return;
+        } catch (Exception e) {
+            Log.w("VOICE_CLOCK", "Default alarm sound unavailable", e);
+            if (backupPlayer != null) {
+                try { backupPlayer.release(); } catch (Exception ignored) {}
+                backupPlayer = null;
+            }
+        }
+        try {
+            backupTone = new android.media.ToneGenerator(android.media.AudioManager.STREAM_ALARM, 80);
+            backupToneRepeat = new Runnable() {
+                @Override public void run() {
+                    if (!isRinging || backupTone == null) return;
+                    backupTone.startTone(android.media.ToneGenerator.TONE_PROP_BEEP, 700);
+                    ttsHandler.postDelayed(this, 1100L);
+                }
+            };
+            ttsHandler.post(backupToneRepeat);
+        } catch (Exception e) {
+            Log.e("VOICE_CLOCK", "Backup tone unavailable", e);
+        }
+    }
+
+    private void stopBackupSound() {
+        if (backupPlayer != null) {
+            try { backupPlayer.release(); } catch (Exception ignored) {}
+            backupPlayer = null;
+        }
+        if (backupToneRepeat != null) {
+            ttsHandler.removeCallbacks(backupToneRepeat);
+            backupToneRepeat = null;
+        }
+        if (backupTone != null) {
+            try { backupTone.release(); } catch (Exception ignored) {}
+            backupTone = null;
+        }
     }
 
     private void speakTtsWithDucking(final String speakText, final String selectedVoice) {
@@ -321,10 +437,19 @@ public class AlarmService extends Service {
             } catch (Exception ignored) {}
         }
 
+        final String speakingAlarmId = currentAlarmId;
         ttsMgr.speak(speakText, currentVolume, "VOICE_CLOCK", new UtteranceProgressListener() {
             @Override
             public void onStart(String utteranceId) {
+                if (!isRinging || !java.util.Objects.equals(speakingAlarmId, currentAlarmId)) return;
                 isTtsActive = true;
+                if (!ttsHasStarted) AlarmHealthLog.record(AlarmService.this, "speech_started", speakingAlarmId, 0L);
+                ttsHasStarted = true;
+                ttsHandler.post(() -> {
+                    if (!isRinging || !java.util.Objects.equals(speakingAlarmId, currentAlarmId)) return;
+                    if (audioWatchdog != null) ttsHandler.removeCallbacks(audioWatchdog);
+                    stopBackupSound();
+                });
                 if (mediaPlayer != null && isRinging) {
                     try {
                         mediaPlayer.setVolume(currentVolume * 0.15f, currentVolume * 0.15f);
@@ -351,8 +476,11 @@ public class AlarmService extends Service {
 
             @Override
             public void onError(String utteranceId) {
-                if (!isRinging) return;
+                if (!isRinging || !java.util.Objects.equals(speakingAlarmId, currentAlarmId)) return;
                 isTtsActive = false;
+                ttsHandler.post(() -> {
+                    if (isRinging && java.util.Objects.equals(speakingAlarmId, currentAlarmId)) startBackupSound();
+                });
                 if (mediaPlayer != null) {
                     try {
                         mediaPlayer.setVolume(currentVolume, currentVolume);
@@ -367,8 +495,10 @@ public class AlarmService extends Service {
         });
     }
 
-    private synchronized void stopAlarm() {
+    private synchronized void stopAlarm(boolean continueQueue) {
+        String stoppedAlarmId = currentAlarmId;
         isRinging = false;
+        wakeHandler.removeCallbacks(renewWakeLock);
         isTtsActive = false;
         currentAlarmId = null;
 
@@ -396,6 +526,8 @@ public class AlarmService extends Service {
             ttsRepeatRunnable = null;
         }
         ttsHandler.removeCallbacksAndMessages(null);
+        audioWatchdog = null;
+        stopBackupSound();
 
         if (mediaPlayer != null) {
             try {
@@ -430,6 +562,14 @@ public class AlarmService extends Service {
         } catch (Exception ignored) {}
 
         releaseWakeLocks();
+        if (continueQueue && stoppedAlarmId != null) {
+            AlarmTriggerQueue.remove(this, stoppedAlarmId);
+            Intent next = AlarmTriggerQueue.peekNext(this);
+            if (next != null) {
+                new Handler(Looper.getMainLooper()).post(() -> onStartCommand(next, 0, 0));
+                return;
+            }
+        }
         stopSelf();
     }
 
@@ -438,17 +578,22 @@ public class AlarmService extends Service {
         if (activeInstance == this) {
             activeInstance = null;
         }
-        stopAlarm();
+        stopAlarm(false);
         super.onDestroy();
     }
 
     public static void stopRinging(Context context) {
+        stopRinging(context, null);
+    }
+
+    public static void stopRinging(Context context, String alarmId) {
         if (activeInstance != null) {
             try {
-                activeInstance.stopAlarm();
+                if (alarmId == null || alarmId.equals(activeInstance.currentAlarmId)) {
+                    activeInstance.stopAlarm(true);
+                }
             } catch (Exception ignored) {}
-        }
-        if (context != null) {
+        } else if (context != null) {
             try {
                 Intent stop = new Intent(context, AlarmService.class);
                 stop.setAction("STOP_ALARM");

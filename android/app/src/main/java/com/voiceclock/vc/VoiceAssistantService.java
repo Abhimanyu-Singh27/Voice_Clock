@@ -14,6 +14,7 @@ import android.os.Handler;
 import android.os.IBinder;
 import android.os.Looper;
 import android.os.PowerManager;
+import android.os.SystemClock;
 import android.speech.RecognitionListener;
 import android.speech.RecognizerIntent;
 import android.speech.SpeechRecognizer;
@@ -42,6 +43,11 @@ public class VoiceAssistantService extends Service {
     private PowerManager.WakeLock wakeLock;
     private volatile boolean shouldRun = false;
     private volatile boolean isTtsSpeaking = false;
+    private volatile boolean wakeWordMode = false;
+    private volatile long wakeCommandDeadlineElapsed = 0L;
+    // Start with Android's configured recognizer so missing offline language packs
+    // do not prevent the bilingual voice assistant from hearing commands.
+    private volatile boolean preferOnDeviceRecognizer = false;
     private Handler mainHandler;
     private final Runnable restartRunnable = this::startListeningLoop;
     private String currentVoiceLanguage = "bilingual";
@@ -85,23 +91,6 @@ public class VoiceAssistantService extends Service {
         }
     }
 
-    private void wakeScreen() {
-        PowerManager pm = (PowerManager) getSystemService(Context.POWER_SERVICE);
-        if (pm != null) {
-            try {
-                PowerManager.WakeLock screenLock = pm.newWakeLock(
-                        PowerManager.SCREEN_BRIGHT_WAKE_LOCK
-                                | PowerManager.ACQUIRE_CAUSES_WAKEUP
-                                | PowerManager.ON_AFTER_RELEASE,
-                        "VoiceClock:VoiceWakeScreen"
-                );
-                screenLock.acquire(8000);
-            } catch (Exception e) {
-                Log.w(TAG, "Screen wake failed", e);
-            }
-        }
-    }
-
     private void createNotificationChannel() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             NotificationChannel channel = new NotificationChannel(
@@ -109,7 +98,7 @@ public class VoiceAssistantService extends Service {
                     "VOICE Clock Continuous Assistant",
                     NotificationManager.IMPORTANCE_LOW
             );
-            channel.setDescription("Continuous background listening for voice commands (100% on-device & private)");
+            channel.setDescription("Voice commands are processed by Android speech recognition");
             channel.setShowBadge(false);
             NotificationManager nm = getSystemService(NotificationManager.class);
             if (nm != null) nm.createNotificationChannel(channel);
@@ -132,7 +121,7 @@ public class VoiceAssistantService extends Service {
 
         boolean isHi = "hi".equalsIgnoreCase(AlarmPreferences.getAppLanguage(this));
         String title = isHi ? "वॉयस क्लॉक सहायक सक्रिय है" : "VOICE Clock Assistant Active";
-        String content = isHi ? "लगातार सुन रहा है • निर्देश बोलें (100% सुरक्षित)" : "Listening continuously • Speak any command (100% Private)";
+        String content = isHi ? "Hey Clock या Ok Clock कहें, फिर निर्देश बोलें" : "Say Hey Clock or Ok Clock, then give your command";
         String stopLabel = isHi ? "बंद करें" : "Stop";
 
         return new NotificationCompat.Builder(this, CHANNEL_ID)
@@ -160,6 +149,8 @@ public class VoiceAssistantService extends Service {
                 currentVoiceLanguage = l;
             }
         }
+        wakeWordMode = intent != null && intent.getBooleanExtra("wakeWordMode", false);
+        wakeCommandDeadlineElapsed = 0L;
 
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
@@ -183,7 +174,9 @@ public class VoiceAssistantService extends Service {
         }
 
         scheduleRestart(200);
-        return START_STICKY;
+        // The activity starts the service when the app opens. Do not resurrect it
+        // after the user exits the app or Android stops the process.
+        return START_NOT_STICKY;
     }
 
     private void scheduleRestart(long delayMs) {
@@ -211,10 +204,12 @@ public class VoiceAssistantService extends Service {
 
             try {
                 if (speechRecognizer == null) {
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && SpeechRecognizer.isOnDeviceRecognitionAvailable(VoiceAssistantService.this)) {
+                    if (preferOnDeviceRecognizer && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+                            && SpeechRecognizer.isOnDeviceRecognitionAvailable(VoiceAssistantService.this)) {
                         try {
                             speechRecognizer = SpeechRecognizer.createOnDeviceSpeechRecognizer(VoiceAssistantService.this);
                         } catch (Exception e) {
+                            preferOnDeviceRecognizer = false;
                             speechRecognizer = SpeechRecognizer.createSpeechRecognizer(VoiceAssistantService.this);
                         }
                     } else {
@@ -226,10 +221,9 @@ public class VoiceAssistantService extends Service {
                 recognizerIntent.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);
                 recognizerIntent.putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true);
                 recognizerIntent.putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 5);
-                recognizerIntent.putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 10000L);
-                recognizerIntent.putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 10000L);
-                recognizerIntent.putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, 8000L);
-                recognizerIntent.putExtra("android.speech.extra.DICTATION_MODE", true);
+                recognizerIntent.putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 1800L);
+                recognizerIntent.putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 900L);
+                recognizerIntent.putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, 1000L);
 
                 String primaryLang = "hi-IN";
                 if ("en-US".equalsIgnoreCase(currentVoiceLanguage)) {
@@ -242,8 +236,10 @@ public class VoiceAssistantService extends Service {
                     primaryLang = "hi-IN";
                     recognizerIntent.putExtra("android.speech.extra.EXTRA_ADDITIONAL_LANGUAGES", new String[]{"en-IN", "en-US"});
                 } else {
-                    primaryLang = "hi-IN";
-                    recognizerIntent.putExtra("android.speech.extra.EXTRA_ADDITIONAL_LANGUAGES", new String[]{"hi-IN", "en-IN", "en-US"});
+                    // English (India) is the primary model for automatic bilingual mode;
+                    // Hindi and US English remain alternatives for providers that support them.
+                    primaryLang = "en-IN";
+                    recognizerIntent.putExtra("android.speech.extra.EXTRA_ADDITIONAL_LANGUAGES", new String[]{"hi-IN", "en-US"});
                 }
                 recognizerIntent.putExtra(RecognizerIntent.EXTRA_LANGUAGE, primaryLang);
                 recognizerIntent.putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, primaryLang);
@@ -286,6 +282,8 @@ public class VoiceAssistantService extends Service {
                     @Override
                     public void onError(int error) {
                         if (!shouldRun || isTtsSpeaking) return;
+                        Log.w(TAG, "Speech recognition error=" + error
+                                + (preferOnDeviceRecognizer ? " (on-device; will try system recognizer)" : " (system recognizer)"));
 
                         if (error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT || error == SpeechRecognizer.ERROR_NO_MATCH) {
                             // Normal silence timeout; restart silently without delay
@@ -296,9 +294,12 @@ public class VoiceAssistantService extends Service {
                             }
                             scheduleRestart(500);
                         } else {
-                            // Recover from unexpected recognition error
+                            // A service can exist while its language pack is missing. Fall
+                            // back to Android's default recognizer so Hindi/English can use
+                            // whichever recognition path the device has available.
+                            if (preferOnDeviceRecognizer) preferOnDeviceRecognizer = false;
                             destroyRecognizer();
-                            scheduleRestart(1200);
+                            scheduleRestart(500);
                         }
                     }
 
@@ -307,26 +308,25 @@ public class VoiceAssistantService extends Service {
                         if (results != null) {
                             ArrayList<String> matches = results.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION);
                             if (matches != null && !matches.isEmpty()) {
-                                String chosenMatch = matches.get(0);
-                                for (String m : matches) {
-                                    if (m != null) {
-                                        String lower = m.toLowerCase();
-                                        if (lower.contains("hey vc") || lower.contains("vc") || lower.contains("alarm")
-                                                || lower.contains("अलार्म") || lower.contains("task") || lower.contains("टास्क")
-                                                || lower.contains("stop") || lower.contains("snooze") || lower.contains("हे वीसी")
-                                                || lower.contains("band") || lower.contains("chup") || lower.contains("time")
-                                                || lower.contains("समय") || lower.contains("बजे") || lower.contains("delete")
-                                                || lower.contains("डिलीट") || lower.contains("hatao") || lower.contains("हटाओ")
-                                                || lower.contains("dismiss") || lower.contains("डिसमिस") || lower.contains("cancel")
-                                                || lower.contains("rok") || lower.contains("turn off") || lower.contains("clear")) {
-                                            chosenMatch = m;
-                                            break;
-                                        }
+                                String chosenMatch = null;
+                                boolean waitingForCommand = SystemClock.elapsedRealtime() <= wakeCommandDeadlineElapsed;
+                                for (String match : matches) {
+                                    if (match == null || match.trim().isEmpty()) continue;
+                                    if (!wakeWordMode || waitingForCommand || containsWakeWord(match)) {
+                                        chosenMatch = match.trim();
+                                        break;
                                     }
                                 }
 
-                                if (chosenMatch != null && !chosenMatch.trim().isEmpty()) {
-                                    handleRecognizedSpeech(chosenMatch.trim());
+                                if (chosenMatch != null) {
+                                    if (wakeWordMode && containsWakeWord(chosenMatch)
+                                            && stripWakeWord(chosenMatch).trim().isEmpty()) {
+                                        wakeCommandDeadlineElapsed = SystemClock.elapsedRealtime() + 8000L;
+                                        notifyWakeWordHeard();
+                                    } else if (!wakeWordMode || waitingForCommand || containsWakeWord(chosenMatch)) {
+                                        wakeCommandDeadlineElapsed = 0L;
+                                        handleRecognizedSpeech(chosenMatch);
+                                    }
                                 }
                             }
                         }
@@ -349,8 +349,6 @@ public class VoiceAssistantService extends Service {
                     public void onEvent(int eventType, Bundle params) {}
                 });
 
-                // Mute audio streams immediately before startListening so start beep is completely silent!
-                audioHelper.muteBeforeStartListening();
                 speechRecognizer.startListening(recognizerIntent);
 
             } catch (Exception e) {
@@ -361,15 +359,33 @@ public class VoiceAssistantService extends Service {
         });
     }
 
+    private boolean containsWakeWord(String raw) {
+        if (raw == null) return false;
+        String value = raw.toLowerCase(Locale.ROOT);
+        return value.matches("(?s).*\\b(?:hey|ok|okay)\\s+clock\\b.*")
+                || value.matches("(?s).*(?:हे|ओके)\\s*क्लॉक.*");
+    }
+
+    private String stripWakeWord(String raw) {
+        if (raw == null) return "";
+        return raw.trim().replaceFirst(
+                "(?iu)^(?:(?:hey|ok(?:ay)?|हे|ओके)\\s*)?(?:clock|क्लॉक)[,:.!?\\s-]*",
+                "");
+    }
+
+    private void notifyWakeWordHeard() {
+        if (MainActivity.activeInstance != null) {
+            MainActivity.activeInstance.runOnUiThread(() ->
+                    MainActivity.activeInstance.updateVoiceState("wake"));
+        }
+    }
+
     private void handleRecognizedSpeech(String raw) {
         if (raw == null || raw.trim().isEmpty()) return;
         Log.d(TAG, "Speech recognized: " + raw);
 
         // Restore audio completely so TTS or media can respond loudly
         audioHelper.restoreAllAudio();
-
-        // Wake screen if off or locked
-        wakeScreen();
 
         if (MainActivity.activeInstance != null && MainActivity.activeInstance.getWebView() != null) {
             MainActivity.activeInstance.runOnUiThread(() -> MainActivity.activeInstance.handleVoiceInput(raw));
@@ -418,6 +434,7 @@ public class VoiceAssistantService extends Service {
     public void setVoiceLanguage(String lang) {
         if (lang != null && !lang.trim().isEmpty()) {
             this.currentVoiceLanguage = lang;
+            preferOnDeviceRecognizer = false;
             if (shouldRun && !isTtsSpeaking) {
                 if (speechRecognizer != null) {
                     try { speechRecognizer.cancel(); } catch (Exception ignored) {}

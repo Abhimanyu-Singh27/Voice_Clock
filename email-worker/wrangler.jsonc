@@ -1,0 +1,18 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "voice-clock-email",
+  "main": "src/index.js",
+  "compatibility_date": "2025-01-01",
+  "workers_dev": true,
+  "vars": {
+    "ALLOWED_ORIGINS": "https://localhost,http://localhost,https://abhimanyu-singh27.github.io"
+  },
+  "d1_databases": [
+    {
+      "binding": "OTP_DB",
+      "database_name": "voice-clock-email",
+      "database_id": "ac4a9489-6f2d-43d6-a992-fb3994db74c1",
+      "migrations_dir": "migrations"
+    }
+  ]
+}

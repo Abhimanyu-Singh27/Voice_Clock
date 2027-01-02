@@ -12,6 +12,7 @@ import android.os.Handler;
 import android.os.IBinder;
 import android.os.Looper;
 import android.os.PowerManager;
+import android.content.pm.ServiceInfo;
 import android.util.Log;
 import androidx.core.app.NotificationCompat;
 import androidx.core.app.ServiceCompat;
@@ -32,6 +33,18 @@ public class AlarmWakeGuardService extends Service {
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final Map<String, Runnable> pending = new HashMap<>();
     private PowerManager.WakeLock wakeLock;
+    private boolean foregroundReady;
+
+    static boolean isCurrent(Context context, String id, long occurrence) {
+        if (context == null || id == null || occurrence <= 0L
+                || AlarmPreferences.isAlarmPermanentlyDeleted(context, id)) return false;
+        AlarmPreferences.SavedAlarm alarm = AlarmPreferences.getAlarm(context, id);
+        if (alarm == null) return false;
+        long offset = AlarmPreferences.isManualTimeEnabled(context)
+                ? AlarmPreferences.getManualTimeOffset(context) : 0L;
+        long expected = alarm.snoozedUntil > 0L ? alarm.snoozedUntil : alarm.triggerTime - offset;
+        return expected == occurrence && !AlarmPreferences.isDeliveryClaimed(context, id, occurrence);
+    }
 
     public static boolean arm(Context context, Intent alarmIntent) {
         if (context == null || alarmIntent == null) return false;
@@ -70,9 +83,22 @@ public class AlarmWakeGuardService extends Service {
             wakeLock.setReferenceCounted(false);
         }
         ensureChannel();
+        // Promote immediately: Android can deliver a fresh command while an earlier
+        // wake-guard start is stopping, and every foreground start must beat the timeout.
+        try {
+            startAsForeground(null);
+            foregroundReady = true;
+        } catch (RuntimeException e) {
+            Log.e("VOICE_CLOCK", "Wake guard foreground start failed", e);
+            stopSelf();
+        }
     }
 
     @Override public int onStartCommand(Intent intent, int flags, int startId) {
+        if (!foregroundReady) {
+            stopSelf(startId);
+            return START_NOT_STICKY;
+        }
         if (intent == null) {
             stopSelf(startId);
             return START_NOT_STICKY;
@@ -83,12 +109,20 @@ public class AlarmWakeGuardService extends Service {
             stopIfIdle();
             return START_NOT_STICKY;
         }
-        if (!ACTION_ARM.equals(intent.getAction()) || id == null || id.trim().isEmpty()) {
-            stopSelf(startId);
+        long occurrence = intent.getLongExtra("triggerTime", 0L);
+        if (!ACTION_ARM.equals(intent.getAction()) || !isCurrent(this, id, occurrence)
+                || System.currentTimeMillis() > occurrence + 30000L) {
+            stopIfIdle();
             return START_NOT_STICKY;
         }
 
-        startAsForeground(intent);
+        try {
+            startAsForeground(intent);
+        } catch (RuntimeException e) {
+            Log.e("VOICE_CLOCK", "Wake guard notification failed", e);
+            stopIfIdle();
+            return START_NOT_STICKY;
+        }
         if (wakeLock != null) {
             try {
                 if (wakeLock.isHeld()) wakeLock.release();
@@ -100,23 +134,22 @@ public class AlarmWakeGuardService extends Service {
 
         cancelGuard(id);
         Intent savedAlarm = new Intent(intent);
-        long triggerTime = savedAlarm.getLongExtra(
-                "deliveryTime", savedAlarm.getLongExtra("triggerTime", 0L));
+        long triggerTime = occurrence + 15000L;
+        AlarmHealthLog.record(this, "wake_guard_started", id, occurrence);
         long delay = Math.max(0L, triggerTime - System.currentTimeMillis());
         Runnable callback = () -> {
             pending.remove(id);
-            if (AlarmPreferences.isAlarmPermanentlyDeleted(this, id)
-                    || !AlarmPreferences.isAlarmActive(this, id)) {
+            if (!isCurrent(this, id, occurrence)) {
                 Log.d("VOICE_CLOCK", "Wake guard skipped inactive/deleted alarm " + id);
                 stopIfIdle();
                 return;
             }
             Log.d("VOICE_CLOCK", "Wake guard reached alarm deadline for " + id);
-            AlarmPreferences.cancelPrimaryTrigger(this, id);
             Intent trigger = new Intent(this, AlarmReceiver.class);
-            trigger.setAction("com.voiceclock.vc.ACTION_ALARM_TRIGGER_" + id);
+            trigger.setAction("com.voiceclock.vc.ACTION_ALARM_GUARD_" + id);
             trigger.putExtras(savedAlarm);
             trigger.putExtra("alarmId", id);
+            AlarmHealthLog.record(this, "wake_guard_dispatch", id, occurrence);
             new AlarmReceiver().onReceive(this, trigger);
             stopIfIdle();
         };
@@ -154,7 +187,7 @@ public class AlarmWakeGuardService extends Service {
     }
 
     private void startAsForeground(Intent intent) {
-        String label = intent.getStringExtra("label");
+        String label = intent == null ? null : intent.getStringExtra("label");
         Notification notification = new NotificationCompat.Builder(this, CHANNEL_ID)
                 .setSmallIcon(R.drawable.ic_alarm_black)
                 .setContentTitle("Alarm ready")
@@ -165,12 +198,8 @@ public class AlarmWakeGuardService extends Service {
                 .setOngoing(true)
                 .setOnlyAlertOnce(true)
                 .build();
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            ServiceCompat.startForeground(this, NOTIFICATION_ID, notification,
-                    android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK);
-        } else {
-            startForeground(NOTIFICATION_ID, notification);
-        }
+        ServiceCompat.startForeground(this, NOTIFICATION_ID, notification,
+                Build.VERSION.SDK_INT >= 34 ? ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE : 0);
     }
 
     @Override public void onDestroy() {

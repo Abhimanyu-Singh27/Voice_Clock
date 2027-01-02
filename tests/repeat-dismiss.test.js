@@ -125,6 +125,74 @@ test('scheduled snooze aligns to the next interval boundary by default', () => {
   }
 });
 
+test('scheduled snooze uses the occurrence that is ringing after a repeated dismissal', () => {
+  const original = new Date(2025, 0, 6, 12, 30, 0).getTime();
+  const nextOccurrence = original + 80_000; // Dismiss scheduling shifted this occurrence by 20 seconds.
+  const pressed = nextOccurrence + 20_000;
+  const repeatingItem = {
+    time: new Date(original),
+    currentScheduledTime: nextOccurrence,
+    ringing: true,
+    repeat: '1 min',
+    intervalMs: 60_000,
+    snoozeMode: 'scheduled'
+  };
+  assert.equal(runSnoozeTarget(repeatingItem, pressed), nextOccurrence + 60_000);
+
+  const pendingItem = { ...repeatingItem, ringing: false, currentScheduledTime: null, snoozedUntil: nextOccurrence };
+  assert.equal(runSnoozeTarget(pendingItem, pressed), nextOccurrence + 60_000);
+});
+
+test('re-enabling a missed repeating alarm or task skips to the next interval and notifies', () => {
+  const prepareSource = extractFunction('prepareScheduledItemAfterEnable');
+  const now = 1_800_000_000_000;
+  const notices = [];
+  const prepare = new Function(
+    'userSettings', 'window', 'formatAlarmTimeString', 'showPopup', 'Date',
+    `${prepareSource}; return prepareScheduledItemAfterEnable;`
+  )(
+    { appLanguage: 'en' },
+    { AndroidVoice: { showMissedScheduleNotification: (title, message) => notices.push({ title, message }) } },
+    () => '12:30 PM',
+    () => assert.fail('Native notification bridge should be used'),
+    class FixedDate extends Date { static now() { return now; } }
+  );
+
+  for (const [kind, item] of [
+    ['alarm', { id: 'alarm-1', label: 'Medicine', time: new Date(now - 190_000), repeat: '1 min', intervalMs: 60_000 }],
+    ['task', { id: 'task-1', title: 'Check oven', time: new Date(now - 190_000), repeat: '1 min', intervalMs: 60_000 }]
+  ]) {
+    const missedAt = item.time.getTime();
+    const nextAt = prepare(item, kind);
+    assert.equal(nextAt, now - 190_000 + 4 * 60_000);
+    assert.equal(item.nextRepeatAt, nextAt);
+    assert.equal(item.snoozedUntil, nextAt);
+    assert.ok(nextAt > now);
+    assert.equal(notices.at(-1).title, kind === 'task' ? 'Missed task' : 'Missed alarm');
+    assert.match(notices.at(-1).message, /passed while it was disabled/);
+    assert.notEqual(nextAt, missedAt, 'The missed occurrence is skipped without ringing');
+  }
+});
+
+test('re-enabling before a repeating interval leaves its scheduled occurrence unchanged', () => {
+  const prepareSource = extractFunction('prepareScheduledItemAfterEnable');
+  const scheduledAt = 1_800_000_060_000;
+  const notices = [];
+  const prepare = new Function(
+    'userSettings', 'window', 'formatAlarmTimeString', 'showPopup', 'Date',
+    `${prepareSource}; return prepareScheduledItemAfterEnable;`
+  )(
+    { appLanguage: 'en' },
+    { AndroidVoice: { showMissedScheduleNotification: (...args) => notices.push(args) } },
+    () => '12:31 PM', () => {},
+    class FixedDate extends Date { static now() { return scheduledAt - 10_000; } }
+  );
+  const item = { time: new Date(scheduledAt), intervalMs: 60_000, nextRepeatAt: scheduledAt };
+  assert.equal(prepare(item, 'alarm'), scheduledAt);
+  assert.equal(item.nextRepeatAt, scheduledAt);
+  assert.deepEqual(notices, []);
+});
+
 test('uploaded alarm audio is read, persisted, restored, and played on Android', () => {
   const mainActivity = fs.readFileSync(path.join(__dirname, '..', 'android', 'app', 'src', 'main', 'java', 'com', 'voiceclock', 'vc', 'MainActivity.java'), 'utf8');
   const alarmService = fs.readFileSync(path.join(__dirname, '..', 'android', 'app', 'src', 'main', 'java', 'com', 'voiceclock', 'vc', 'AlarmService.java'), 'utf8');

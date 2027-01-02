@@ -1,0 +1,13 @@
+{
+  "name": "voice-clock-email-worker",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "deploy": "wrangler deploy",
+    "db:create": "wrangler d1 create voice-clock-email",
+    "db:migrate": "wrangler d1 migrations apply voice-clock-email --remote"
+  },
+  "devDependencies": {
+    "wrangler": "^4.0.0"
+  }
+}

@@ -82,19 +82,19 @@ public class AlarmReceiver extends BroadcastReceiver {
         String alarmId = intent.getStringExtra("alarmId");
         String action = intent.getAction();
         boolean isPrewake = action != null && action.startsWith("com.voiceclock.vc.ACTION_ALARM_PREWAKE_");
-        acquireStaticWakeLocks(context, !isPrewake);
-
         if (isPrewake) {
-            if (alarmId != null && AlarmPreferences.isAlarmActive(context, alarmId)
-                    && !AlarmPreferences.isAlarmPermanentlyDeleted(context, alarmId)) {
-                Log.d("VOICE_CLOCK", "AlarmReceiver: Early wake guard received for " + alarmId);
-                AlarmWakeGuardService.arm(context, intent);
-            } else {
-                Log.d("VOICE_CLOCK", "AlarmReceiver: Ignoring inactive wake guard for " + alarmId);
+            long occurrence = intent.getLongExtra("triggerTime", 0L);
+            if (AlarmWakeGuardService.isCurrent(context, alarmId, occurrence)
+                    && System.currentTimeMillis() <= occurrence + 30000L) {
+                if (!AlarmWakeGuardService.arm(context, intent)) {
+                    AlarmHealthLog.record(context, "wake_guard_start_failed", alarmId, occurrence);
+                }
             }
-            releaseStaticWakeLocks();
             return;
         }
+        // Let the full-screen alarm notification wake the display. Waking it
+        // here can make Android treat the notification as a heads-up alert.
+        acquireStaticWakeLocks(context, false);
 
         // 1. HANDLE DISMISS ACTION (e.g. from notification "Dismiss" button)
         if (action != null && action.startsWith("com.voiceclock.vc.ACTION_DISMISS_")) {
@@ -208,6 +208,20 @@ public class AlarmReceiver extends BroadcastReceiver {
         }
 
         // 3. EXACT TIME TRIGGER - RING ALARM
+        if (alarmId != null && AlarmPreferences.isAlarmPermanentlyDeleted(context, alarmId)) {
+            releaseStaticWakeLocks();
+            return;
+        }
+        long occurrence = intent.getLongExtra("triggerTime", 0L);
+        if (!AlarmPreferences.claimDelivery(context, alarmId, occurrence)) {
+            Log.d("VOICE_CLOCK", "Ignoring duplicate alarm delivery for " + alarmId);
+            releaseStaticWakeLocks();
+            return;
+        }
+        AlarmHealthLog.record(context, "delivered", alarmId, occurrence);
+        if (action != null && action.startsWith("com.voiceclock.vc.ACTION_ALARM_BACKUP_")) {
+            AlarmHealthLog.record(context, "clock_backup_delivered", alarmId, occurrence);
+        }
         Log.d("VOICE_CLOCK", "AlarmReceiver: Triggered exact alarm for " + alarmId);
 
         if (alarmId != null) {
@@ -221,40 +235,36 @@ public class AlarmReceiver extends BroadcastReceiver {
             return;
         }
 
-        // Clean up snoozed state now that the alarm has triggered and is actively ringing
+        // Preserve the occurrence deadline that just rang. Scheduled-mode snooze
+        // must be anchored to this occurrence, not an older original occurrence.
         if (alarmId != null) {
+            long scheduledOccurrence = intent.getLongExtra("triggerTime", 0L);
+            if (scheduledOccurrence <= 0L) {
+                AlarmPreferences.SavedAlarm saved = AlarmPreferences.getAlarm(context, alarmId);
+                if (saved != null) scheduledOccurrence = saved.snoozedUntil > 0L
+                        ? saved.snoozedUntil : saved.triggerTime;
+            }
+            AlarmPreferences.markAlarmTriggered(context, alarmId, scheduledOccurrence);
             AlarmPreferences.clearSnooze(context, alarmId);
         }
 
-        // Notify first; Android launches the full-screen intent while the display is off.
-        AlarmNotificationHelper.postAlarmNotification(context, intent);
-
-        // The notification full-screen intent opens AlarmActivity while the display is off.
-        // Start the ringing foreground service immediately without a competing activity launch.
-
-        // Restore any muted audio streams immediately so alarm is 100% audible
-        SilentSpeechAudioHelper.restoreGlobalAudio(context);
-
-        // STEP 3: Start foreground alarm service for continuous audio / TTS and notification management
+        // Collect every due alarm/task with this occurrence before ringing the oldest one.
+        // AlarmService owns the single visible notification and advances this queue on dismiss/snooze.
         try {
+            AlarmTriggerQueue.enqueueDueAlarms(context, intent);
             Intent serviceIntent = new Intent(context, AlarmService.class);
-            serviceIntent.setAction("START_ALARM");
-            if (intent.getExtras() != null) {
-                serviceIntent.putExtras(intent.getExtras());
-            }
+            serviceIntent.setAction("START_ALARM_QUEUE");
             ContextCompat.startForegroundService(context, serviceIntent);
+            AlarmPreferences.cancelBackupTrigger(context, alarmId);
+            if (action != null && (action.startsWith("com.voiceclock.vc.ACTION_ALARM_BACKUP_")
+                    || action.startsWith("com.voiceclock.vc.ACTION_ALARM_CPU_PROTECTED_")
+                    || action.startsWith("com.voiceclock.vc.ACTION_ALARM_GUARD_"))) {
+                AlarmPreferences.cancelPrimaryTrigger(context, alarmId);
+            }
         } catch (Exception e) {
+            AlarmPreferences.releaseDelivery(context, alarmId, occurrence);
+            AlarmHealthLog.record(context, "service_start_failed", alarmId, 0L);
             Log.e("VOICE_CLOCK", "AlarmReceiver: startForegroundService failed: ", e);
         }
-
-        // STEP 4: Notify MainActivity so the in-app modal also wakes up if in foreground
-        try {
-            Intent mainAlarmIntent = new Intent("com.voiceclock.vc.ALARM_TRIGGER");
-            mainAlarmIntent.setPackage(context.getPackageName());
-            if (intent.getExtras() != null) {
-                mainAlarmIntent.putExtras(intent.getExtras());
-            }
-            context.sendBroadcast(mainAlarmIntent);
-        } catch (Exception ignored) {}
     }
 }

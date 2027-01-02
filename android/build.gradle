@@ -17,6 +17,14 @@ buildscript {
 
 apply from: "variables.gradle"
 
+// The installed Capacitor library manifest references application-only
+// resources and an app activity. Keep app components in the app manifest.
+project(':capacitor-android') {
+    plugins.withId('com.android.library') {
+        android.sourceSets.main.manifest.srcFile rootProject.file('capacitor-library-manifest.xml')
+    }
+}
+
 allprojects {
     repositories {
         google()

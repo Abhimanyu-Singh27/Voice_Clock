@@ -3,59 +3,11 @@
 
 <head>
   <meta charset="UTF-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' data: blob: content:; connect-src 'self' https://api.github.com https://raw.githubusercontent.com https://abhimanyu-singh27.github.io https://ntfy.sh https://voice-clock-email.voice-clock.workers.dev; frame-src 'none'; object-src 'none'; base-uri 'self'">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
   <title>VOICE Clock</title>
   <link rel="stylesheet" href="style.css">
-  <script>
-    // Unconditional Instant Tab Switching
-    window.switchToTab = function(tabId) {
-      if (!tabId) return;
-      var allTabBtns = document.querySelectorAll('.bottom-nav .tab-btn');
-      var allTabContents = document.querySelectorAll('.tab-content');
-
-      for (var i = 0; i < allTabBtns.length; i++) {
-        var b = allTabBtns[i];
-        if (b.getAttribute('data-tab') === tabId) {
-          b.classList.add('active');
-        } else {
-          b.classList.remove('active');
-        }
-      }
-
-      for (var j = 0; j < allTabContents.length; j++) {
-        var c = allTabContents[j];
-        if (c.id === tabId) {
-          c.classList.add('active');
-        } else {
-          c.classList.remove('active');
-        }
-      }
-
-      // Close any active overlay views/modals
-      var overlays = ['settingsView', 'aboutView', 'softwareUpdateView', 'timezoneView', 'optionsDialogModal', 'locationPrivacyModal', 'privacyPolicyModal', 'dateTimeModal'];
-      for (var k = 0; k < overlays.length; k++) {
-        var el = document.getElementById(overlays[k]);
-        if (el) el.classList.add('hidden');
-      }
-
-      // Reset forms to list view
-      if (tabId === 'alarmTab') {
-        var af = document.getElementById('alarmFormView');
-        var ae = document.getElementById('alarmEditView');
-        var al = document.getElementById('alarmListView');
-        if (af) af.classList.add('hidden');
-        if (ae) ae.classList.add('hidden');
-        if (al) al.classList.remove('hidden');
-      } else if (tabId === 'taskTab') {
-        var tf = document.getElementById('taskFormView');
-        var te = document.getElementById('taskEditView');
-        var tl = document.getElementById('taskListView');
-        if (tf) tf.classList.add('hidden');
-        if (te) te.classList.add('hidden');
-        if (tl) tl.classList.remove('hidden');
-      }
-    };
-  </script>
+  <script src="navigation.js"></script>
 </head>
 
 <body>
@@ -63,7 +15,7 @@
 
     <!-- ================= ALARM TAB ================= -->
     <section class="tab-content active" id="alarmTab">
-      <!-- Starting Screen: History / List View (matches alarm_image.jpeg) -->
+      <!-- Starting Screen: History / List View -->
       <div id="alarmListView" class="tab-view-container">
         <header class="tab-header">
           <h1 class="voice-clock-brand" id="alarmBrandTitle">VOICE Clock</h1>
@@ -443,70 +395,6 @@
       </div>
     </section>
 
-    <!-- ================= VOICE TAB ================= -->
-    <section class="tab-content" id="voiceTab">
-      <header class="tab-header">
-        <h1 class="tab-title" id="voiceTabTitle">Voice Command</h1>
-        <button class="settings-icon-btn open-settings-btn" title="Settings" aria-label="Settings">
-          <svg class="gear-svg" viewBox="0 0 24 24" width="26" height="26">
-            <path fill="currentColor" d="M19.14 12.94c.04-.3.06-.61.06-.94 0-.32-.02-.64-.07-.94l2.03-1.58a.49.49 0 0 0 .12-.61l-1.92-3.32a.488.488 0 0 0-.59-.22l-2.39.96c-.5-.38-1.03-.7-1.62-.94l-.36-2.54a.484.484 0 0 0-.48-.41h-3.84c-.24 0-.43.17-.47.41l-.36 2.54c-.59.24-1.13.57-1.62.94l-2.39-.96c-.22-.08-.47 0-.59.22L2.74 8.87c-.12.21-.08.47.12.61l2.03 1.58c-.05.3-.09.63-.09.94s.02.64.07.94l-2.03 1.58a.49.49 0 0 0-.12.61l1.92 3.32c.12.22.37.29.59.22l2.39-.96c.5.38 1.03.7 1.62.94l.36 2.54c.05.24.24.41.48.41h3.84c.24 0 .44-.17.47-.41l.36-2.54c.59-.24 1.13-.56 1.62-.94l2.39.96c.22.08.47 0 .59-.22l1.92-3.32c.12-.22.07-.47-.12-.61l-2.01-1.58zM12 15.6c-1.98 0-3.6-1.62-3.6-3.6s1.62-3.6 3.6-3.6 3.6 1.62 3.6 3.6-1.62 3.6-3.6 3.6z"/>
-          </svg>
-          <span class="settings-update-badge hidden">1</span>
-        </button>
-      </header>
-
-      <div class="card">
-        <div class="voice-controls-bar">
-          <div class="voice-control-item">
-            <label for="voiceLangSelect" id="voiceLangLabel" class="sub" style="display:block;margin-bottom:6px;">Language / भाषा:</label>
-            <select id="voiceLangSelect" class="option-bgc">
-              <option value="bilingual" selected>Auto (Hindi + English) / दोनों</option>
-              <option value="hi-IN">हिन्दी (Hindi)</option>
-              <option value="en-IN">English (India)</option>
-              <option value="en-US">English (US)</option>
-            </select>
-          </div>
-
-          <div class="privacy-security-badge">
-            <svg class="privacy-svg" viewBox="0 0 24 24" width="22" height="22" fill="#10b981">
-              <path d="M12 1L3 5v6c0 5.55 3.84 10.74 9 12 5.16-1.26 9-6.45 9-12V5l-9-4zm-2 16l-4-4 1.41-1.41L10 14.17l6.59-6.59L18 9l-8 8z"/>
-            </svg>
-            <div class="privacy-text">
-              <strong id="voiceAssistantActiveHeading">Voice Assistant Active (App Open)</strong>
-              <p id="voiceAssistantActiveDesc">Directly speak in Hindi or English while the app is open. Say "Hey VC 7 baje ka alarm lagao" or "Hey VC set alarm at 7 AM".</p>
-            </div>
-          </div>
-        </div>
-
-        <div style="margin-top:20px;text-align:center;">
-          <button id="voiceCmdBtn" class="google-mic-btn" type="button">
-            <div class="google-colors-bar">
-              <span class="bar blue"></span>
-              <span class="bar red"></span>
-              <span class="bar yellow"></span>
-              <span class="bar green"></span>
-            </div>
-            <span id="voiceBtnLabel">Start Voice</span>
-          </button>
-        </div>
-
-        <div id="voiceCmdStatus" class="voice-status-box">Directly say "Hey VC..." or tap the microphone button</div>
-
-        <div class="command-hints">
-          <h4 id="voiceTrySayingHeading" style="margin:20px 0 10px;">Try saying / बोलकर देखें:</h4>
-          <div class="hint-chips" id="voiceHintChips">
-            <span class="hint-chip">"Hey VC 7 baje ka alarm lagao"</span>
-            <span class="hint-chip">"Hey VC set alarm at 7:00 AM"</span>
-            <span class="hint-chip">"Hey VC 8 baje medicine lene ka task banao"</span>
-            <span class="hint-chip">"Hey VC remind me to take medicine at 8:30 PM"</span>
-            <span class="hint-chip">"Hey VC time kya ho raha hai?"</span>
-            <span class="hint-chip">"Hey VC stop alarm"</span>
-            <span class="hint-chip">"Hey VC snooze alarm"</span>
-          </div>
-        </div>
-      </div>
-    </section>
-
     <!-- ================= STOPWATCH TAB ================= -->
     <section class="tab-content" id="logTab">
       <!-- Real-time running clock placed here at the top as requested -->
@@ -575,6 +463,24 @@
       </div>
     </section>
 
+    <!-- ================= FAMILY & FRIENDS TAB ================= -->
+    <section class="tab-content" id="familyTab">
+      <header class="tab-header">
+        <h1 class="tab-title" id="familyTabTitle">Family &amp; Friends</h1>
+        <button class="settings-icon-btn open-settings-btn" title="Settings" aria-label="Settings">
+          <svg class="gear-svg" viewBox="0 0 24 24" width="26" height="26">
+            <path fill="currentColor" d="M19.14 12.94c.04-.3.06-.61.06-.94 0-.32-.02-.64-.07-.94l2.03-1.58a.49.49 0 0 0 .12-.61l-1.92-3.32a.488.488 0 0 0-.59-.22l-2.39.96c-.5-.38-1.03-.7-1.62-.94l-.36-2.54a.484.484 0 0 0-.48-.41h-3.84c-.24 0-.43.17-.47.41l-.36 2.54c-.59.24-1.13.57-1.62.94l-2.39-.96c-.22-.08-.47 0-.59.22L2.74 8.87c-.12.21-.08.47.12.61l2.03 1.58c-.05.3-.09.63-.09.94s.02.64.07.94l-2.03 1.58a.49.49 0 0 0-.12.61l1.92 3.32c.12.22.37.29.59.22l2.39-.96c.5.38 1.03.7 1.62.94l.36 2.54c.05.24.24.41.48.41h3.84c.24 0 .44-.17.47-.41l.36-2.54c.59-.24 1.13-.56 1.62-.94l2.39.96c.22.08.47 0 .59-.22l1.92-3.32c.12-.22.07-.47-.12-.61l-2.01-1.58zM12 15.6c-1.98 0-3.6-1.62-3.6-3.6s1.62-3.6 3.6-3.6 3.6 1.62 3.6 3.6-1.62 3.6-3.6 3.6z"/>
+          </svg>
+        </button>
+      </header>
+      <div class="card family-tab-card">
+        <div class="family-hero-icon-wrap" aria-hidden="true">♡</div>
+        <h2 id="familyTabHeading">Remind Family and Friends</h2>
+        <p id="familyTabDescription">Send caring reminders to loved ones and manage reminders you receive.</p>
+        <button id="openFamilyFeatureBtn" class="btn primary-btn family-submit-btn" type="button">Open F&amp;F reminders</button>
+      </div>
+    </section>
+
     <!-- ================= SETTINGS PAGE (matching setting_image1 & 2) ================= -->
     <div id="settingsView" class="settings-page hidden">
       <header class="settings-header">
@@ -616,6 +522,13 @@
 
         <!-- Section: Alarms -->
         <div class="settings-section-title" id="secAlarmsTitle">Alarms</div>
+
+        <button type="button" class="setting-item clickable" id="settingAlarmHealthBtn">
+          <span class="setting-text">
+            <span class="setting-label" id="alarmHealthLabel">Activity log</span>
+            <span class="setting-sub" id="alarmHealthSub">Recent alarms, tasks, and reminders</span>
+          </span>
+        </button>
 
         <div class="setting-item clickable" id="settingSilenceAfter">
           <div class="setting-text">
@@ -730,32 +643,6 @@
           </svg>
         </div>
 
-        <div class="setting-item clickable" id="settingRemindFamilyBtn">
-          <div class="setting-text">
-            <div class="setting-label" style="display:flex;align-items:center;gap:8px;">
-              <span id="settingRemindFamilyLabel">Remind Family and Friends</span>
-              <span id="settingsFamilyBadge" class="about-update-pill family-status-pill">Connect</span>
-            </div>
-            <div class="setting-sub" id="settingRemindFamilySub">Send caring reminders to loved ones anywhere</div>
-          </div>
-          <svg class="chevron-svg" viewBox="0 0 24 24" width="20" height="20" fill="currentColor">
-            <path d="M8.59 16.59L13.17 12 8.59 7.41 10 6l6 6-6 6-1.41-1.41z"/>
-          </svg>
-        </div>
-
-        <div class="setting-item clickable" id="settingEmailConfigBtn">
-          <div class="setting-text">
-            <div class="setting-label" style="display:flex;align-items:center;gap:8px;">
-              <span id="settingEmailConfigLabel">Email Service (Brevo API)</span>
-              <span id="settingsEmailConfigBadge" class="about-update-pill family-status-pill">Active</span>
-            </div>
-            <div class="setting-sub" id="settingEmailConfigSub">Configure API key for real verification OTP emails</div>
-          </div>
-          <svg class="chevron-svg" viewBox="0 0 24 24" width="20" height="20" fill="currentColor">
-            <path d="M8.59 16.59L13.17 12 8.59 7.41 10 6l6 6-6 6-1.41-1.41z"/>
-          </svg>
-        </div>
-
         <!-- Section: About -->
         <div class="settings-section-title" id="secAboutTitle">About Voice Clock</div>
 
@@ -847,7 +734,7 @@
 
           <div class="about-info-row">
             <span class="about-info-label" id="aboutOwnerLabel">Owner &amp; Creator</span>
-            <span class="about-info-val highlight-owner owner-secret-tap" id="aboutOwnerVal">Ayush Kumar Singh</span>
+            <span class="about-info-val highlight-owner" id="aboutOwnerVal">Ayush Kumar Singh</span>
           </div>
 
           <div class="about-info-row">
@@ -1104,6 +991,26 @@
       </div>
     </div>
 
+    <div id="alarmHealthView" class="settings-page hidden" style="z-index:600">
+      <header class="settings-header">
+        <button id="closeAlarmHealthBtn" class="back-nav-btn" type="button" aria-label="Back">←</button>
+        <h2 id="alarmHealthTitle">Activity log</h2>
+      </header>
+      <div class="settings-scroll-content">
+        <div class="activity-log-heading-row">
+          <div>
+            <h3 id="alarmHealthHistoryTitle">Recent activity</h3>
+            <p class="activity-log-subtitle">Alarms, tasks, reminders, and delivery events</p>
+          </div>
+          <div class="activity-log-actions">
+            <button id="reviewAlarmPermissionsBtn" class="header-action-text-btn" type="button">Review permissions</button>
+            <button id="clearActivityLogBtn" class="header-action-text-btn" type="button">Clear all</button>
+          </div>
+        </div>
+        <div id="alarmHealthEvents" class="activity-log-list"></div>
+      </div>
+    </div>
+
     <!-- ================= NOTIFICATIONS VIEW ================= -->
     <div id="notificationsView" class="settings-page hidden">
       <header class="settings-header">
@@ -1165,17 +1072,7 @@
             <div class="family-auth-toggle-row">
               <button id="linkLoginVcAccount" class="family-link-btn" type="button">Already have a VC ID? Log In / Restore Account</button>
             </div>
-            <div class="family-auth-toggle-row" style="margin-top: 8px;">
-              <button id="btnOpenEmailConfig" class="family-link-btn email-config-link" type="button">⚙ Email Service Settings (Brevo)</button>
-            </div>
-          </div>
 
-          <!-- LOG IN SECTION -->
-          <div id="vcLoginFormSection" class="hidden">
-            <div class="family-input-group">
-              <label class="family-input-label" id="lblLoginVcId" for="vcLoginVcIdInput">Your Existing VC ID:</label>
-              <input type="text" id="vcLoginVcIdInput" class="family-text-input monospace-input adjstwdth" placeholder="e.g. VC-XXXX-XXXX-XXXX-XXXX" autocomplete="off" required>
-            </div>
 
             <div class="family-input-group">
               <label class="family-input-label" id="lblLoginUserName" for="vcLoginNameInput">Your Name:</label>
@@ -1456,7 +1353,7 @@
           <div class="card form-card family-form-card">
             <div class="subview-header">
               <h3 id="trustedVcHeading">Trusted VC IDs</h3>
-              <p id="trustedVcSub">Add VC IDs of your loved ones and trusted contacts. Reminders from them will be automatically accepted and scheduled in your Tasks without manual approval.</p>
+              <p id="trustedVcSub">Add VC IDs of your loved ones and trusted contacts for reference. Incoming reminders require your approval.</p>
             </div>
 
             <!-- Add Trusted VC ID Form -->
@@ -1482,7 +1379,7 @@
           <!-- Trust Auto-Approval Guarantee Card -->
           <div class="vc-security-card" style="margin-top:14px;border-left:3px solid #10b981;">
             <h4>🛡️ Auto-Approval Active</h4>
-            <p id="trustedVcGuaranteeDesc">Whenever a reminder is sent by any of these trusted contacts, Voice Clock automatically verifies the VC ID, accepts it without prompting for approval, and immediately schedules it in your Tasks.</p>
+            <p id="trustedVcGuaranteeDesc">VC IDs on public messaging topics cannot verify a sender. Review and accept each incoming reminder before it is scheduled.</p>
           </div>
 
           <!-- Saved List Header & Container -->
@@ -1597,51 +1494,6 @@
       </div>
     </div>
 
-    <!-- ================= EMAIL CONFIG MODAL (BREVO) ================= -->
-    <div id="emailConfigModal" class="options-modal-backdrop hidden">
-      <div class="options-modal-card email-config-modal-card">
-        <div class="options-modal-drag-pill"></div>
-        <div class="options-modal-header">
-          <h3 id="emailConfigModalTitle">Email Service Settings</h3>
-          <p class="options-modal-sub" id="emailConfigModalSub">Brevo (Sendinblue) REST API for authentic OTP delivery</p>
-        </div>
-
-        <div class="email-config-intro-card">
-          <div class="email-config-badge">📧 300 Free Emails / Day</div>
-          <p class="email-config-intro-p" id="emailConfigIntroP">
-            To ensure genuine user verification, Voice Clock delivers 8-digit OTP codes directly to user emails using the Brevo REST API. Enter your Brevo API key and verified sender email below.
-          </p>
-          <a href="https://app.brevo.com/settings/keys/api" target="_blank" class="email-config-help-link" id="emailConfigGetApiKeyLink">
-            Get your free Brevo API Key from brevo.com ↗
-          </a>
-        </div>
-
-        <div class="email-config-form">
-          <div class="family-input-group">
-            <label class="family-input-label" id="lblBrevoApiKey" for="brevoApiKeyInput">Brevo API Key (xkeysib-...):</label>
-            <input type="password" id="brevoApiKeyInput" class="family-text-input monospace-input adjstwdth" placeholder="xkeysib-..." autocomplete="off">
-          </div>
-
-          <div class="family-input-group">
-            <label class="family-input-label" id="lblBrevoSenderEmail" for="brevoSenderEmailInput">Sender Email (verified in Brevo):</label>
-            <input type="email" id="brevoSenderEmailInput" class="family-text-input adjstwdth" placeholder="e.g. your-email@gmail.com" autocomplete="email">
-          </div>
-
-          <div class="family-input-group">
-            <label class="family-input-label" id="lblBrevoSenderName" for="brevoSenderNameInput">Sender Name:</label>
-            <input type="text" id="brevoSenderNameInput" class="family-text-input adjstwdth" placeholder="Voice Clock" value="Voice Clock">
-          </div>
-
-          <div id="emailConfigStatusMsg" class="email-config-status-msg hidden"></div>
-        </div>
-
-        <div class="options-modal-actions" style="display:flex;gap:10px;margin-top:16px;">
-          <button id="btnCloseEmailConfig" class="options-cancel-btn" style="flex:1;" type="button">Cancel</button>
-          <button id="btnSaveEmailConfig" class="sw-btn start-btn" style="flex:1.5;margin:0;" type="button">Save Settings</button>
-        </div>
-      </div>
-    </div>
-
     <!-- ================= LOCATION PRIVACY MODAL ================= -->
     <div id="locationPrivacyModal" class="options-modal-backdrop hidden">
       <div class="options-modal-card" style="max-width:380px;">
@@ -1671,14 +1523,14 @@
       <div class="options-modal-card" style="max-height:80vh;display:flex;flex-direction:column;">
         <div class="options-modal-header" style="flex-shrink:0;">
           <h3 id="privModalTitle">Privacy &amp; Security Policy</h3>
-          <p id="privModalSub" class="options-modal-sub">Voice Clock On-Device Architecture</p>
+          <p id="privModalSub" class="options-modal-sub">Voice Clock Recognition</p>
         </div>
         <div id="privModalBody" style="overflow-y:auto;font-size:13px;color:var(--text);line-height:1.6;padding:0 4px;margin-bottom:12px;">
-          <p><strong>1. Zero Voice Recording Retention:</strong> Voice Clock does not record or store your voice audio on disk or upload it to any third-party cloud.</p>
-          <p><strong>2. Local Speech Recognition:</strong> Voice commands are analyzed directly on your device using native speech recognizers.</p>
+          <p><strong>1. Voice processing:</strong> Voice Clock does not save microphone audio. Android's speech recognition service processes speech, and its on-device or network behavior depends on the service and language packs installed on your phone.</p>
+          <p><strong>2. Voice commands:</strong> Voice Clock uses the recognized words to create or control alarms and tasks.</p>
           <p><strong>3. Location Privacy:</strong> When automatic time zone detection is enabled, geolocation coordinates are used strictly in local memory to match timezone offsets and are discarded immediately.</p>
-          <p><strong>4. Battery Efficiency:</strong> Voice Clock automatically shuts down microphone listeners when your device screen turns off, saving battery.</p>
-          <p><strong>5. Created By:</strong> <span class="owner-secret-tap">Ayush Kumar Singh</span> (2026).</p>
+          <p><strong>4. Voice control:</strong> Listening stops when you tap Stop Voice or remove the app from Recents.</p>
+          <p><strong>5. Created By:</strong> Ayush Kumar Singh (2026).</p>
         </div>
         <button id="closePrivacyModalBtn" class="options-cancel-btn" style="flex-shrink:0;" type="button">Close</button>
       </div>
@@ -1686,7 +1538,7 @@
 
     <!-- Bottom Navigation -->
     <nav class="bottom-nav">
-      <button class="tab-btn active" data-tab="alarmTab" onclick="window.switchToTab('alarmTab')">
+      <button class="tab-btn active" data-tab="alarmTab" >
         <span class="tab-icon">
           <svg class="tab-icon-svg" viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
             <circle cx="12" cy="13" r="8"></circle>
@@ -1697,7 +1549,7 @@
         </span>
         <span class="tab-label" id="tabLabelAlarm">Alarm</span>
       </button>
-      <button class="tab-btn" data-tab="taskTab" onclick="window.switchToTab('taskTab')">
+      <button class="tab-btn" data-tab="taskTab" >
         <span class="tab-icon">
           <svg class="tab-icon-svg" viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
             <path d="M9 5H7a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-2"></path>
@@ -1708,18 +1560,7 @@
         </span>
         <span class="tab-label" id="tabLabelTasks">Tasks</span>
       </button>
-      <button class="tab-btn" data-tab="voiceTab" onclick="window.switchToTab('voiceTab')">
-        <span class="tab-icon">
-          <svg class="tab-icon-svg" viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-            <path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3z"></path>
-            <path d="M19 10v2a7 7 0 0 1-14 0v-2"></path>
-            <line x1="12" y1="19" x2="12" y2="23"></line>
-            <line x1="8" y1="23" x2="16" y2="23"></line>
-          </svg>
-        </span>
-        <span class="tab-label" id="tabLabelVoice">Voice</span>
-      </button>
-      <button class="tab-btn" data-tab="logTab" onclick="window.switchToTab('logTab')">
+      <button class="tab-btn" data-tab="logTab" >
         <span class="tab-icon">
           <svg class="tab-icon-svg" viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
             <circle cx="12" cy="14" r="8"></circle>
@@ -1731,11 +1572,22 @@
         </span>
         <span class="tab-label" id="tabLabelStopwatch">Stopwatch</span>
       </button>
+      <button class="tab-btn" data-tab="familyTab" >
+        <span class="tab-icon">
+          <svg class="tab-icon-svg" viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M16 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"></path>
+            <circle cx="10" cy="7" r="4"></circle>
+            <path d="M20 21v-2a4 4 0 0 0-3-3.87"></path>
+            <path d="M16 3.13a4 4 0 0 1 0 7.75"></path>
+          </svg>
+        </span>
+        <span class="tab-label" id="tabLabelFamily">F&amp;F</span>
+      </button>
     </nav>
 
   </div>
 
-  <!-- ================= IN-APP ALARM MODAL (Matching snooze_or_dismiss_image.jpeg) ================= -->
+  <!-- ================= IN-APP ALARM MODAL ================= -->
   <div id="alarmModal" class="full-screen-alarm-modal">
     <div class="alarm-screen-top">
       <div id="modalTime" class="alarm-screen-clock">09:15</div>
@@ -1803,110 +1655,13 @@
     </div>
   </div>
 
-  <!-- Google Voice Overlay -->
-  <div id="voiceOverlay" class="voice-overlay hidden">
-    <div class="google-assistant-wrapper">
-      <div class="google-glow-ring">
-        <div class="glow-blur-background"></div>
-        <div class="google-dots-ring">
-          <div class="google-dot dot-blue"></div>
-          <div class="google-dot dot-red"></div>
-          <div class="google-dot dot-yellow"></div>
-          <div class="google-dot dot-green"></div>
-        </div>
-      </div>
-      <p id="voiceText" class="voice-modal-title">Listening...</p>
-      <p id="voiceLiveTranscript" class="live-transcript"></p>
-      <p id="voiceSub" class="voice-modal-sub">Speak clearly in English</p>
-      <button id="closeVoiceOverlayBtn" class="btn-ghost cancel-voice-btn">Cancel</button>
-    </div>
-  </div>
-
   <!-- Notification Popup Box -->
   <div id="notification-box" class="notification-box"></div>
 
   <!-- Global Instant Tab Navigation & Cleanup -->
-  <script>
-    // 1. Guaranteed Instant Tab Switching
-    window.switchToTab = function(tabId) {
-      if (!tabId) return;
-      var allTabBtns = document.querySelectorAll('.bottom-nav .tab-btn');
-      var allTabContents = document.querySelectorAll('.tab-content');
+  <script src="navigation-init.js"></script>
 
-      for (var i = 0; i < allTabBtns.length; i++) {
-        var b = allTabBtns[i];
-        if (b.getAttribute('data-tab') === tabId) {
-          b.classList.add('active');
-        } else {
-          b.classList.remove('active');
-        }
-      }
-
-      for (var j = 0; j < allTabContents.length; j++) {
-        var c = allTabContents[j];
-        if (c.id === tabId) {
-          c.classList.add('active');
-        } else {
-          c.classList.remove('active');
-        }
-      }
-
-      // Close any active overlay views/modals
-      var overlays = ['settingsView', 'aboutView', 'softwareUpdateView', 'timezoneView', 'optionsDialogModal', 'locationPrivacyModal', 'privacyPolicyModal', 'dateTimeModal', 'notificationsView', 'vcAccountCreateView', 'vcOtpVerifyView', 'remindFamilyHubView'];
-      for (var k = 0; k < overlays.length; k++) {
-        var el = document.getElementById(overlays[k]);
-        if (el) el.classList.add('hidden');
-      }
-      var sb = document.getElementById('remindFamilySidebar');
-      if (sb) sb.classList.add('hidden');
-      var sbo = document.getElementById('familySidebarOverlay');
-      if (sbo) sbo.classList.add('hidden');
-
-      // Reset forms to list view
-      if (tabId === 'alarmTab') {
-        var af = document.getElementById('alarmFormView');
-        var ae = document.getElementById('alarmEditView');
-        var al = document.getElementById('alarmListView');
-        if (af) af.classList.add('hidden');
-        if (ae) ae.classList.add('hidden');
-        if (al) al.classList.remove('hidden');
-      } else if (tabId === 'taskTab') {
-        var tf = document.getElementById('taskFormView');
-        var te = document.getElementById('taskEditView');
-        var tl = document.getElementById('taskListView');
-        if (tf) tf.classList.add('hidden');
-        if (te) te.classList.add('hidden');
-        if (tl) tl.classList.remove('hidden');
-      }
-    };
-
-    // 2. Document event delegation for bottom-nav clicks
-    document.addEventListener('click', function(e) {
-      var btn = e.target.closest('.bottom-nav .tab-btn');
-      if (btn && btn.getAttribute('data-tab')) {
-        e.preventDefault();
-        window.switchToTab(btn.getAttribute('data-tab'));
-      }
-    });
-
-    // 3. Clear any stale OTA data from previous tests so v1.1.1 runs 100% clean
-    try {
-      var otaVer = localStorage.getItem('vc_installed_version');
-      if (!otaVer || otaVer === '1.0.0' || String(otaVer).startsWith('2.')) {
-        localStorage.removeItem('vc_ota_js');
-        localStorage.removeItem('vc_ota_css');
-        localStorage.setItem('vc_installed_version', '1.1.1');
-      } else {
-        var otaCss = localStorage.getItem('vc_ota_css');
-        if (otaCss && otaCss.length > 20) {
-          var s = document.createElement('style');
-          s.id = 'vc-ota-style';
-          s.textContent = otaCss;
-          document.head.appendChild(s);
-        }
-      }
-    } catch (err) {}
-  </script>
+  <script src="email-service-config.js"></script>
 
   <!-- Synchronous Main Application Script -->
   <script src="script.js"></script>

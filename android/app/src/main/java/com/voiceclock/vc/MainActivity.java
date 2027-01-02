@@ -48,7 +48,6 @@ public class MainActivity extends BridgeActivity {
 
     private WebView webView;
     private ValueCallback<Uri[]> pendingAudioFileCallback;
-    private BroadcastReceiver voiceReceiver;
     private BroadcastReceiver screenOffReceiver;
     private BroadcastReceiver reminderReceiver;
     private BroadcastReceiver alarmTriggerReceiver;
@@ -57,15 +56,18 @@ public class MainActivity extends BridgeActivity {
     private boolean isAppInForeground = false;
     private boolean isTtsSpeaking = false;
     private final android.os.Handler mainHandler = new android.os.Handler(android.os.Looper.getMainLooper());
-    private String currentVoiceLanguage = "bilingual";
-    private String pendingVoiceLang = "bilingual";
     private TextToSpeech mainTts;
     private boolean hasPromptedNotifications = false;
+    private boolean warnedAboutPowerSaver = false;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        // Force-stop and some device updates remove OS alarms. Re-arm the
+        // durable schedules when the user opens the app again.
+        BootReceiver.restoreAlarms(this);
         activeInstance = this;
+        AlarmPreferences.clearBrevoConfig(this);
 
         // Pre-warm TTS engine at application launch to eliminate speech latency
         AppTtsManager.getInstance(this).init();
@@ -86,6 +88,10 @@ public class MainActivity extends BridgeActivity {
 
         webView.getSettings().setJavaScriptEnabled(true);
         webView.getSettings().setDomStorageEnabled(true);
+        webView.getSettings().setAllowFileAccess(false);
+        webView.getSettings().setAllowFileAccessFromFileURLs(false);
+        webView.getSettings().setAllowUniversalAccessFromFileURLs(false);
+        webView.getSettings().setMixedContentMode(android.webkit.WebSettings.MIXED_CONTENT_NEVER_ALLOW);
         webView.getSettings().setMediaPlaybackRequiresUserGesture(false);
 
         webView.setWebChromeClient(new WebChromeClient() {
@@ -117,34 +123,24 @@ public class MainActivity extends BridgeActivity {
 
             @Override
             public void onPermissionRequest(PermissionRequest request) {
-                request.grant(request.getResources());
+                request.deny();
             }
 
             @Override
             public void onGeolocationPermissionsShowPrompt(String origin, android.webkit.GeolocationPermissions.Callback callback) {
-                callback.invoke(origin, true, false);
+                boolean local = false;
+                try {
+                    Uri uri = Uri.parse(origin);
+                    local = "https".equalsIgnoreCase(uri.getScheme())
+                            && "localhost".equalsIgnoreCase(uri.getHost())
+                            && (uri.getPort() == -1 || uri.getPort() == 443)
+                            && uri.getUserInfo() == null;
+                } catch (RuntimeException ignored) {}
+                callback.invoke(origin, local, false);
             }
         });
 
         setupBridge();
-
-        // Register receiver for background voice commands from VoiceAssistantService
-        voiceReceiver = new BroadcastReceiver() {
-            @Override
-            public void onReceive(Context context, Intent intent) {
-                if (intent != null && "com.voiceclock.vc.VOICE_COMMAND".equals(intent.getAction())) {
-                    String cmd = intent.getStringExtra("command");
-                    wakeScreenAndShowAssistant(cmd);
-                }
-            }
-        };
-
-        IntentFilter filter = new IntentFilter("com.voiceclock.vc.VOICE_COMMAND");
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            registerReceiver(voiceReceiver, filter, Context.RECEIVER_NOT_EXPORTED);
-        } else {
-            registerReceiver(voiceReceiver, filter);
-        }
 
         // Register receiver for real-time notification bar actions (Accept / Reject)
         reminderReceiver = new BroadcastReceiver() {
@@ -164,13 +160,13 @@ public class MainActivity extends BridgeActivity {
 
                 if ("com.voiceclock.vc.ACTION_REMINDER_ACCEPT".equals(action)) {
                     if (webView != null) {
-                        String clean = (reminderId != null) ? reminderId.replace("'", "\\'") : "";
-                        webView.post(() -> webView.evaluateJavascript("window.handleRemoteReminderAction && window.handleRemoteReminderAction('" + clean + "', 'accept')", null));
+                        String clean = jsString(reminderId);
+                        webView.post(() -> webView.evaluateJavascript("window.handleRemoteReminderAction && window.handleRemoteReminderAction(" + clean + ", 'accept')", null));
                     }
                 } else if ("com.voiceclock.vc.ACTION_REMINDER_REJECT".equals(action)) {
                     if (webView != null) {
-                        String clean = (reminderId != null) ? reminderId.replace("'", "\\'") : "";
-                        webView.post(() -> webView.evaluateJavascript("window.handleRemoteReminderAction && window.handleRemoteReminderAction('" + clean + "', 'reject')", null));
+                        String clean = jsString(reminderId);
+                        webView.post(() -> webView.evaluateJavascript("window.handleRemoteReminderAction && window.handleRemoteReminderAction(" + clean + ", 'reject')", null));
                     }
                 }
             }
@@ -178,11 +174,8 @@ public class MainActivity extends BridgeActivity {
         IntentFilter remFilter = new IntentFilter();
         remFilter.addAction("com.voiceclock.vc.ACTION_REMINDER_ACCEPT");
         remFilter.addAction("com.voiceclock.vc.ACTION_REMINDER_REJECT");
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            registerReceiver(reminderReceiver, remFilter, Context.RECEIVER_NOT_EXPORTED);
-        } else {
-            registerReceiver(reminderReceiver, remFilter);
-        }
+        androidx.core.content.ContextCompat.registerReceiver(this, reminderReceiver, remFilter,
+                androidx.core.content.ContextCompat.RECEIVER_NOT_EXPORTED);
 
         vibrator = (Vibrator) getSystemService(Context.VIBRATOR_SERVICE);
 
@@ -225,11 +218,8 @@ public class MainActivity extends BridgeActivity {
             }
         };
         IntentFilter alarmFilter = new IntentFilter("com.voiceclock.vc.ALARM_TRIGGER");
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            registerReceiver(alarmTriggerReceiver, alarmFilter, Context.RECEIVER_NOT_EXPORTED);
-        } else {
-            registerReceiver(alarmTriggerReceiver, alarmFilter);
-        }
+        androidx.core.content.ContextCompat.registerReceiver(this, alarmTriggerReceiver, alarmFilter,
+                androidx.core.content.ContextCompat.RECEIVER_NOT_EXPORTED);
 
         BroadcastReceiver actionAlarmEventReceiver = new BroadcastReceiver() {
             @Override
@@ -243,27 +233,19 @@ public class MainActivity extends BridgeActivity {
                         stopAlarmVibration();
                     }
                     if (webView != null) {
-                        String cleanId = (alarmId != null) ? alarmId.replace("'", "\\'") : "";
-                        String cleanAction = (action != null) ? action.replace("'", "\\'") : "dismiss";
-                        webView.post(() -> webView.evaluateJavascript("window.handleNativeAlarmEvent && window.handleNativeAlarmEvent('" + cleanId + "', '" + cleanAction + "')", null));
+                        String cleanId = jsString(alarmId);
+                        String cleanAction = jsString(action == null ? "dismiss" : action);
+                        webView.post(() -> webView.evaluateJavascript("window.handleNativeAlarmEvent && window.handleNativeAlarmEvent(" + cleanId + ", " + cleanAction + ")", null));
                     }
                 }
             }
         };
         IntentFilter actionFilter = new IntentFilter("com.voiceclock.vc.ACTION_ALARM_EVENT");
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            registerReceiver(actionAlarmEventReceiver, actionFilter, Context.RECEIVER_NOT_EXPORTED);
-        } else {
-            registerReceiver(actionAlarmEventReceiver, actionFilter);
-        }
+        androidx.core.content.ContextCompat.registerReceiver(this, actionAlarmEventReceiver, actionFilter,
+                androidx.core.content.ContextCompat.RECEIVER_NOT_EXPORTED);
 
-        handleAlarmAction(getIntent());
-
-        if (getIntent() != null && "com.voiceclock.vc.WAKE_VOICE".equals(getIntent().getAction())) {
-            wakeScreenAndShowAssistant(getIntent().getStringExtra("command"));
-        } else if (getIntent() != null && "com.voiceclock.vc.ALARM_TRIGGER".equals(getIntent().getAction())) {
-            wakeScreenAndShowAlarm(getIntent());
-        }
+        // Voice controls and wake-word listening have been removed from this app.
+        stopVoiceService();
     }
 
     private void showTaskReminderIfVisible(Intent intent) {
@@ -279,6 +261,19 @@ public class MainActivity extends BridgeActivity {
     private void wakeScreenAndShowAlarm(Intent intent) {
         if (intent == null) return;
         String id = intent.getStringExtra("alarmId");
+        // Overnight tests use the native ringing screen. They have no WebView
+        // alarm record, so the web swipe actions cannot resolve them.
+        if (id != null && id.startsWith(OvernightAlarmTest.PREFIX)) {
+            if (hasWindowFocus()) {
+                Intent screen = new Intent(this, AlarmActivity.class);
+                screen.setAction("com.voiceclock.vc.ACTION_ALARM_RING_" + id);
+                screen.putExtras(intent);
+                screen.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP
+                        | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+                startActivity(screen);
+            }
+            return;
+        }
         if (id != null && AlarmPreferences.isAlarmPermanentlyDeleted(this, id)) {
             Log.w("VOICE_CLOCK", "wakeScreenAndShowAlarm: Alarm " + id + " is blacklisted/deleted. Dropping.");
             return;
@@ -295,41 +290,19 @@ public class MainActivity extends BridgeActivity {
             );
 
             if (webView != null) {
-                String safeId = (id != null) ? id.replace("'", "\\'") : "";
+                String safeId = jsString(id);
                 String type = intent.getStringExtra("type");
-                String label = intent.getStringExtra("label");
-                String safeType = (type != null) ? type.replace("'", "\\'") : "alarm";
-                String safeLabel = (label != null) ? label.replace("'", "\\'") : "";
+                String safeType = jsString(type == null ? "alarm" : type);
+                String safeLabel = jsString(intent.getStringExtra("label"));
                 webView.post(() ->
-                        webView.evaluateJavascript("window.handleNativeAlarmTrigger && window.handleNativeAlarmTrigger('" + safeId + "', '" + safeType + "', '" + safeLabel + "')", null)
+                        webView.evaluateJavascript("window.handleNativeAlarmTrigger && window.handleNativeAlarmTrigger(" + safeId + ", " + safeType + ", " + safeLabel + ")", null)
                 );
             }
         });
     }
 
-    private void wakeScreenAndShowAssistant(String command) {
-        runOnUiThread(() -> {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
-                setShowWhenLocked(true);
-                setTurnScreenOn(true);
-                KeyguardManager km = (KeyguardManager) getSystemService(KEYGUARD_SERVICE);
-                if (km != null) {
-                    km.requestDismissKeyguard(this, null);
-                }
-            }
-            getWindow().addFlags(
-                    WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED
-                            | WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON
-                            | WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
-            );
-
-            if (webView != null) {
-                String clean = (command != null) ? command.replace("'", "\\'") : "";
-                webView.post(() ->
-                        webView.evaluateJavascript("window.handleWakeWordTrigger && window.handleWakeWordTrigger('" + clean + "')", null)
-                );
-            }
-        });
+    private static String jsString(String value) {
+        return org.json.JSONObject.quote(value == null ? "" : value);
     }
 
     public WebView getWebView() {
@@ -338,24 +311,24 @@ public class MainActivity extends BridgeActivity {
 
     public void handleVoiceInput(String text) {
         if (text == null || text.trim().isEmpty()) return;
-        final String clean = text.replace("'", "\\'");
+        final String clean = jsString(text);
         if (webView != null) {
-            webView.post(() -> webView.evaluateJavascript("window.handleNativeVoice && window.handleNativeVoice('" + clean + "')", null));
+            webView.post(() -> webView.evaluateJavascript("window.handleNativeVoice && window.handleNativeVoice(" + clean + ")", null));
         }
     }
 
     public void handleLiveTranscript(String text) {
         if (text == null) return;
-        final String clean = text.replace("'", "\\'");
+        final String clean = jsString(text);
         if (webView != null) {
-            webView.post(() -> webView.evaluateJavascript("window.handleLiveTranscript && window.handleLiveTranscript('" + clean + "')", null));
+            webView.post(() -> webView.evaluateJavascript("window.handleLiveTranscript && window.handleLiveTranscript(" + clean + ")", null));
         }
     }
 
     public void updateVoiceState(String state) {
         if (state == null) return;
         if (webView != null) {
-            webView.post(() -> webView.evaluateJavascript("window.voiceState && window.voiceState('" + state + "')", null));
+            webView.post(() -> webView.evaluateJavascript("window.voiceState && window.voiceState(" + jsString(state) + ")", null));
         }
     }
 
@@ -371,29 +344,9 @@ public class MainActivity extends BridgeActivity {
         }
     }
 
-    public void startVoiceService() {
-        try {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-                if (checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
-                    requestPermissions(new String[]{android.Manifest.permission.RECORD_AUDIO}, 1002);
-                    return;
-                }
-            }
-            Intent svc = new Intent(MainActivity.this, VoiceAssistantService.class);
-            svc.putExtra("lang", currentVoiceLanguage);
-            ContextCompat.startForegroundService(MainActivity.this, svc);
-            Log.d("VOICE_CLOCK", "VoiceAssistantService started by MainActivity");
-            onVoiceServiceStarted();
-        } catch (Exception e) {
-            Log.e("VOICE_CLOCK", "Failed to start VoiceAssistantService", e);
-        }
-    }
-
     public void stopVoiceService() {
         try {
             Intent svc = new Intent(MainActivity.this, VoiceAssistantService.class);
-            svc.setAction("STOP");
-            startService(svc);
             stopService(svc);
             Log.d("VOICE_CLOCK", "VoiceAssistantService stopped by MainActivity");
         } catch (Exception e) {
@@ -458,6 +411,13 @@ public class MainActivity extends BridgeActivity {
                 AlarmPreferences.saveAlarm(MainActivity.this, alarmId, triggerAtMillis, label, type, text, selectedVoice, intervalMs, audioUri);
                 AlarmPreferences.scheduleAlarmClock(MainActivity.this, alarmId, triggerAtMillis, label, type, text, selectedVoice, intervalMs);
                 requestEssentialAlarmPermissions();
+                PowerManager power = (PowerManager) getSystemService(Context.POWER_SERVICE);
+                if (power != null && power.isPowerSaveMode() && !warnedAboutPowerSaver) {
+                    warnedAboutPowerSaver = true;
+                    runOnUiThread(() -> android.widget.Toast.makeText(MainActivity.this,
+                            "Battery Saver is on. Some phones may delay alarms. Check Alarm health in Settings.",
+                            android.widget.Toast.LENGTH_LONG).show());
+                }
             }
 
             @JavascriptInterface
@@ -545,6 +505,11 @@ public class MainActivity extends BridgeActivity {
             }
 
             @JavascriptInterface
+            public void showMissedScheduleNotification(String title, String message) {
+                MainActivity.this.showStatusNotification(title, message);
+            }
+
+            @JavascriptInterface
             public void setAlarmRepeatDays(String alarmId, String repeatDaysJson) {
                 AlarmPreferences.setRepeatDays(MainActivity.this, alarmId, repeatDaysJson);
             }
@@ -558,48 +523,125 @@ public class MainActivity extends BridgeActivity {
             }
 
             @JavascriptInterface
-            public void startListening(String lang) {
-                if (lang != null && !lang.trim().isEmpty()) {
-                    currentVoiceLanguage = lang;
-                    pendingVoiceLang = lang;
+            public String getOvernightAlarmTest() {
+                return OvernightAlarmTest.read(MainActivity.this);
+            }
+
+            @JavascriptInterface
+            public String scheduleOvernightAlarmTest(double at) {
+                return OvernightAlarmTest.schedule(MainActivity.this, (long) at);
+            }
+
+            @JavascriptInterface
+            public void clearOvernightAlarmTest() {
+                OvernightAlarmTest.clear(MainActivity.this);
+            }
+
+            @JavascriptInterface
+            public String getAlarmHealthJson() {
+                org.json.JSONObject result = new org.json.JSONObject();
+                try {
+                    AlarmManager am = (AlarmManager) getSystemService(Context.ALARM_SERVICE);
+                    android.app.NotificationManager nm = (android.app.NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
+                    PowerManager pm = (PowerManager) getSystemService(Context.POWER_SERVICE);
+                    result.put("exact", Build.VERSION.SDK_INT < Build.VERSION_CODES.S || (am != null && am.canScheduleExactAlarms()));
+                    result.put("notifications", nm != null && nm.areNotificationsEnabled());
+                    result.put("fullScreen", Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE
+                            || (nm != null && nm.canUseFullScreenIntent()));
+                    result.put("batteryExempt", Build.VERSION.SDK_INT < Build.VERSION_CODES.M
+                            || (pm != null && pm.isIgnoringBatteryOptimizations(getPackageName())));
+                    result.put("powerSaver", pm != null && pm.isPowerSaveMode());
+                    result.put("cpuProtectionActive", AlarmCpuProtectionService.isActive());
+                    result.put("nextProtectionTime", AlarmCpuProtectionService.nextDeadline(MainActivity.this));
+                    result.put("events", new org.json.JSONArray(AlarmHealthLog.read(MainActivity.this)));
+                } catch (Exception e) {
+                    android.util.Log.w("VOICE_CLOCK", "Could not read alarm health", e);
                 }
-                runOnUiThread(MainActivity.this::startVoiceService);
+                return result.toString();
             }
 
             @JavascriptInterface
-            public void startListening() {
-                startListening(currentVoiceLanguage);
+            public void deleteAlarmHealthEvent(String event, double time, String id, double expected) {
+                AlarmHealthLog.delete(MainActivity.this, event, (long) time, id, (long) expected);
             }
 
             @JavascriptInterface
-            public void stopListening() {
-                runOnUiThread(MainActivity.this::stopVoiceService);
+            public void clearAlarmHealthEvents() {
+                AlarmHealthLog.clear(MainActivity.this);
             }
 
             @JavascriptInterface
-            public boolean isVoiceListeningActive() {
-                return VoiceAssistantService.isRunning();
-            }
+            public void reviewAlarmPermissions() {
+                runOnUiThread(() -> {
+                    Intent intent = null;
+                    AlarmManager am = (AlarmManager) getSystemService(Context.ALARM_SERVICE);
+                    android.app.NotificationManager nm = (android.app.NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
+                    PowerManager pm = (PowerManager) getSystemService(Context.POWER_SERVICE);
 
-            @JavascriptInterface
-            public void setVoiceAssistantLanguage(String lang) {
-                if (lang != null && !lang.trim().isEmpty()) {
-                    currentVoiceLanguage = lang;
-                    pendingVoiceLang = lang;
-                    if (VoiceAssistantService.activeService != null) {
-                        VoiceAssistantService.activeService.setVoiceLanguage(lang);
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+                            && am != null && !am.canScheduleExactAlarms()) {
+                        intent = new Intent(android.provider.Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM);
+                        intent.setData(Uri.parse("package:" + getPackageName()));
+                    } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
+                            && ContextCompat.checkSelfPermission(MainActivity.this, android.Manifest.permission.POST_NOTIFICATIONS)
+                                    != PackageManager.PERMISSION_GRANTED) {
+                        intent = new Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS);
+                        intent.putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, getPackageName());
+                    } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE
+                            && nm != null && !nm.canUseFullScreenIntent()) {
+                        intent = new Intent(android.provider.Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT);
+                        intent.setData(Uri.parse("package:" + getPackageName()));
+                    } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M
+                            && pm != null && !pm.isIgnoringBatteryOptimizations(getPackageName())) {
+                        intent = new Intent(android.provider.Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS);
+                    } else {
+                        intent = new Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS);
+                        intent.setData(Uri.parse("package:" + getPackageName()));
                     }
-                }
+
+                    try {
+                        startActivity(intent);
+                    } catch (Exception error) {
+                        try {
+                            Intent fallback = new Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS);
+                            fallback.setData(Uri.parse("package:" + getPackageName()));
+                            startActivity(fallback);
+                        } catch (Exception ignored) {}
+                    }
+                });
             }
 
             @JavascriptInterface
-            public void pauseListeningForTTSNative() {
-                runOnUiThread(MainActivity.this::pauseListeningForTTS);
+            public void openPowerSaverSettings() {
+                runOnUiThread(() -> {
+                    try {
+                        startActivity(new Intent(android.provider.Settings.ACTION_BATTERY_SAVER_SETTINGS));
+                    } catch (ActivityNotFoundException ignored) {}
+                });
             }
 
             @JavascriptInterface
-            public void resumeListeningAfterTTSNative() {
-                runOnUiThread(MainActivity.this::resumeListeningAfterTTS);
+            public void setCpuProtection(boolean enabled) {
+                runOnUiThread(() -> {
+                    if (!enabled) {
+                        AlarmCpuProtectionService.stop(MainActivity.this);
+                        return;
+                    }
+                    PowerManager pm = getSystemService(PowerManager.class);
+                    if (pm != null && !pm.isIgnoringBatteryOptimizations(getPackageName())) {
+                        try {
+                            Intent request = new Intent(android.provider.Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+                                    Uri.parse("package:" + getPackageName()));
+                            startActivity(request);
+                        } catch (ActivityNotFoundException ignored) {}
+                        return;
+                    }
+                    if (!AlarmCpuProtectionService.startForNextAlarm(MainActivity.this)) {
+                        android.widget.Toast.makeText(MainActivity.this,
+                                "Protection needs an alarm within 12 hours, exact alarm access and notifications.",
+                                android.widget.Toast.LENGTH_LONG).show();
+                    }
+                });
             }
 
             @JavascriptInterface
@@ -642,16 +684,6 @@ public class MainActivity extends BridgeActivity {
             }
 
             @JavascriptInterface
-            public void startHeyVcService() {
-                runOnUiThread(MainActivity.this::startVoiceService);
-            }
-
-            @JavascriptInterface
-            public void stopHeyVcService() {
-                runOnUiThread(MainActivity.this::stopVoiceService);
-            }
-
-            @JavascriptInterface
             public void requestLocationPermission() {
                 runOnUiThread(() -> {
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
@@ -666,26 +698,6 @@ public class MainActivity extends BridgeActivity {
             }
 
             @JavascriptInterface
-            public void saveBrevoConfigNative(String apiKey, String senderEmail, String senderName) {
-                AlarmPreferences.saveBrevoConfig(MainActivity.this, apiKey, senderEmail, senderName);
-            }
-
-            @JavascriptInterface
-            public String getBrevoApiKeyNative() {
-                return AlarmPreferences.getBrevoApiKey(MainActivity.this);
-            }
-
-            @JavascriptInterface
-            public String getBrevoSenderEmailNative() {
-                return AlarmPreferences.getBrevoSenderEmail(MainActivity.this);
-            }
-
-            @JavascriptInterface
-            public String getBrevoSenderNameNative() {
-                return AlarmPreferences.getBrevoSenderName(MainActivity.this);
-            }
-
-            @JavascriptInterface
             public void saveVcAccountNative(String accountJson) {
                 AlarmPreferences.saveVcAccount(MainActivity.this, accountJson);
             }
@@ -693,100 +705,6 @@ public class MainActivity extends BridgeActivity {
             @JavascriptInterface
             public String getVcAccountNative() {
                 return AlarmPreferences.getVcAccount(MainActivity.this);
-            }
-
-            @JavascriptInterface
-            public void sendBrevoEmail(
-                    String apiKey,
-                    String senderEmail,
-                    String senderName,
-                    String toEmail,
-                    String toName,
-                    String subject,
-                    String htmlContent,
-                    String callbackId
-            ) {
-                new Thread(() -> {
-                    boolean success = false;
-                    String resultMessage = "";
-                    try {
-                        java.net.URL url = new java.net.URL("https://api.brevo.com/v3/smtp/email");
-                        java.net.HttpURLConnection conn = (java.net.HttpURLConnection) url.openConnection();
-                        conn.setRequestMethod("POST");
-                        conn.setRequestProperty("accept", "application/json");
-                        conn.setRequestProperty("api-key", apiKey != null ? apiKey.trim() : "");
-                        conn.setRequestProperty("content-type", "application/json");
-                        conn.setDoOutput(true);
-                        conn.setConnectTimeout(15000);
-                        conn.setReadTimeout(15000);
-
-                        org.json.JSONObject payload = new org.json.JSONObject();
-
-                        org.json.JSONObject sender = new org.json.JSONObject();
-                        sender.put("name", (senderName != null && !senderName.trim().isEmpty()) ? senderName.trim() : "Voice Clock");
-                        sender.put("email", (senderEmail != null && !senderEmail.trim().isEmpty()) ? senderEmail.trim() : "noreply@voiceclock.app");
-                        payload.put("sender", sender);
-
-                        org.json.JSONArray toArray = new org.json.JSONArray();
-                        org.json.JSONObject to = new org.json.JSONObject();
-                        to.put("email", toEmail != null ? toEmail.trim() : "");
-                        if (toName != null && !toName.trim().isEmpty()) {
-                            to.put("name", toName.trim());
-                        }
-                        toArray.put(to);
-                        payload.put("to", toArray);
-
-                        payload.put("subject", subject != null ? subject : "Voice Clock Verification Code");
-                        payload.put("htmlContent", htmlContent != null ? htmlContent : "");
-
-                        byte[] outBytes = payload.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8);
-                        try (java.io.OutputStream os = conn.getOutputStream()) {
-                            os.write(outBytes);
-                            os.flush();
-                        }
-
-                        int statusCode = conn.getResponseCode();
-                        java.io.InputStream is = (statusCode >= 200 && statusCode < 300)
-                                ? conn.getInputStream()
-                                : conn.getErrorStream();
-
-                        StringBuilder response = new StringBuilder();
-                        if (is != null) {
-                            java.io.BufferedReader reader = new java.io.BufferedReader(new java.io.InputStreamReader(is, java.nio.charset.StandardCharsets.UTF_8));
-                            String line;
-                            while ((line = reader.readLine()) != null) {
-                                response.append(line);
-                            }
-                            reader.close();
-                        }
-
-                        if (statusCode >= 200 && statusCode < 300) {
-                            success = true;
-                            resultMessage = response.toString();
-                        } else {
-                            success = false;
-                            resultMessage = "HTTP " + statusCode + ": " + response.toString();
-                        }
-                    } catch (Exception e) {
-                        success = false;
-                        resultMessage = "Error: " + e.getMessage();
-                    }
-
-                    final boolean finalSuccess = success;
-                    final String sanitizedResult = resultMessage
-                            .replace("\\", "\\\\")
-                            .replace("'", "\\'")
-                            .replace("\"", "\\\"")
-                            .replace("\r", " ")
-                            .replace("\n", " ");
-                    final String cb = (callbackId != null) ? callbackId.replace("'", "\\'") : "";
-
-                    runOnUiThread(() -> {
-                        if (webView != null) {
-                            webView.evaluateJavascript("window.onBrevoEmailResult && window.onBrevoEmailResult('" + cb + "', " + finalSuccess + ", \"" + sanitizedResult + "\")", null);
-                        }
-                    });
-                }).start();
             }
 
             @JavascriptInterface
@@ -899,7 +817,7 @@ public class MainActivity extends BridgeActivity {
                     long manualTimeOffset,
                     boolean manualTimeEnabled
             ) {
-                int silenceSecs = 60;
+                int silenceSecs = -1;
                 if ("Never".equalsIgnoreCase(silenceAfter)) {
                     silenceSecs = -1;
                 } else if (silenceAfter != null) {
@@ -1062,9 +980,18 @@ public class MainActivity extends BridgeActivity {
             @JavascriptInterface
             public void openUrl(String url) {
                 if (url == null || url.trim().isEmpty()) return;
+                Uri destination = Uri.parse(url.trim());
+                String path = destination.getPath();
+                String releasePath = "/Abhimanyu-Singh27/Voice_Clock/releases";
+                if (!"https".equalsIgnoreCase(destination.getScheme())
+                        || !"github.com".equalsIgnoreCase(destination.getHost())
+                        || destination.getUserInfo() != null
+                        || (destination.getPort() != -1 && destination.getPort() != 443)
+                        || path == null || !(path.equals(releasePath) || path.startsWith(releasePath + "/"))
+                        || path.contains("..")) return;
                 runOnUiThread(() -> {
                     try {
-                        Intent intent = new Intent(Intent.ACTION_VIEW, android.net.Uri.parse(url.trim()));
+                        Intent intent = new Intent(Intent.ACTION_VIEW, destination);
                         intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
                         startActivity(intent);
                     } catch (Exception e) {
@@ -1224,6 +1151,7 @@ public class MainActivity extends BridgeActivity {
     }
 
     @Override
+    @android.annotation.SuppressLint("MissingSuperCall") // WebView handles back navigation asynchronously.
     public void onBackPressed() {
         handleBackPressed();
     }
@@ -1244,35 +1172,7 @@ public class MainActivity extends BridgeActivity {
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
         setIntent(intent);
-        handleAlarmAction(intent);
 
-        if (intent != null && "com.voiceclock.vc.WAKE_VOICE".equals(intent.getAction())) {
-            wakeScreenAndShowAssistant(intent.getStringExtra("command"));
-        } else if (intent != null && "com.voiceclock.vc.ALARM_TRIGGER".equals(intent.getAction())) {
-            wakeScreenAndShowAlarm(intent);
-        }
-    }
-
-    private void handleAlarmAction(Intent intent) {
-        if (intent == null) return;
-
-        String action = intent.getStringExtra("alarmAction");
-        String alarmId = intent.getStringExtra("alarmId");
-
-        if (action == null || alarmId == null) return;
-
-        AlarmPreferences.recordPendingAction(this, alarmId, action);
-
-        String js;
-        if ("dismiss".equals(action)) {
-            js = "window.dispatchEvent(new CustomEvent('nativeDismiss',{detail:{id:'" + alarmId + "'}}));";
-        } else {
-            js = "window.dispatchEvent(new CustomEvent('nativeSnooze',{detail:{id:'" + alarmId + "'}}));";
-        }
-
-        if (webView != null) {
-            webView.post(() -> webView.evaluateJavascript(js, null));
-        }
     }
 
     public void requestEssentialAlarmPermissions() {
@@ -1341,14 +1241,7 @@ public class MainActivity extends BridgeActivity {
     @Override
     public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults);
-        if (requestCode == 1002 && grantResults.length > 0 && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
-            runOnUiThread(() -> {
-                startVoiceService();
-                if (webView != null) {
-                    webView.evaluateJavascript("if(window.onVoicePermissionGranted) window.onVoicePermissionGranted()", null);
-                }
-            });
-        } else if (requestCode == 1003 && grantResults.length > 0 && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
+        if (requestCode == 1003 && grantResults.length > 0 && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
             runOnUiThread(() -> {
                 if (webView != null) {
                     webView.evaluateJavascript("if(window.onAndroidLocationGranted) window.onAndroidLocationGranted()", null);
@@ -1626,6 +1519,7 @@ public class MainActivity extends BridgeActivity {
     @Override
     public void onResume() {
         super.onResume();
+        BootReceiver.recoverOverdueAlarms(this);
         activeInstance = this;
         isAppInForeground = true;
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
@@ -1634,11 +1528,8 @@ public class MainActivity extends BridgeActivity {
                 AlarmPreferences.setBatteryOptimizationAllowed(this, true);
             }
         }
-        if (VoiceAssistantService.isRunning()) {
-            onVoiceServiceStarted();
-        } else {
-            onVoiceServiceStopped();
-        }
+        if (VoiceAssistantService.isRunning()) stopVoiceService();
+        onVoiceServiceStopped();
     }
 
     @Override
@@ -1694,11 +1585,6 @@ public class MainActivity extends BridgeActivity {
         if (reminderReceiver != null) {
             try {
                 unregisterReceiver(reminderReceiver);
-            } catch (Exception ignored) {}
-        }
-        if (voiceReceiver != null) {
-            try {
-                unregisterReceiver(voiceReceiver);
             } catch (Exception ignored) {}
         }
         if (alarmTriggerReceiver != null) {

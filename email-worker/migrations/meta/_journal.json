@@ -1,0 +1,8 @@
+{
+  "version": "1",
+  "dialect": "sqlite",
+  "entries": [
+    { "idx": 0, "version": "1", "when": 1, "tag": "0001_otp", "breakpoints": true },
+    { "idx": 1, "version": "1", "when": 1798786200000, "tag": "0002_family_messages", "breakpoints": true }
+  ]
+}

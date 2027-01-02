@@ -40,9 +40,7 @@ public class AlarmActivity extends AppCompatActivity {
     private Runnable timeRunnable;
     private TextView clockView;
     private Vibrator vibrator;
-    private BroadcastReceiver screenOffReceiver;
     private BroadcastReceiver dismissReceiver;
-    private boolean isScreenOffReceiverRegistered = false;
     private boolean isDismissReceiverRegistered = false;
     private PowerManager.WakeLock activityWakeLock;
     private long createTimestamp = 0;
@@ -94,7 +92,8 @@ public class AlarmActivity extends AppCompatActivity {
         setContentView(R.layout.activity_alarm);
 
         alarmId = getIntent().getStringExtra("alarmId");
-        if (alarmId != null && AlarmPreferences.isAlarmPermanentlyDeleted(this, alarmId)) {
+        if (alarmId == null || !AlarmPreferences.isAlarmActive(this, alarmId)
+                || AlarmPreferences.isAlarmPermanentlyDeleted(this, alarmId)) {
             Log.w("VOICE_CLOCK", "AlarmActivity: Alarm " + alarmId + " is blacklisted/deleted. Dismissing immediately!");
             finishAlarmActivitySilently();
             return;
@@ -145,33 +144,9 @@ public class AlarmActivity extends AppCompatActivity {
             }
         }
 
-        // 4. Intercept physical power button (screen off) while ringing
-        screenOffReceiver = new BroadcastReceiver() {
-            @Override
-            public void onReceive(Context context, Intent intent) {
-                if (intent != null && Intent.ACTION_SCREEN_OFF.equals(intent.getAction())) {
-                    if (System.currentTimeMillis() - createTimestamp < 5000 || !hasGainedFocus) {
-                        return; // Ignore screen-off broadcast during initial wake transition
-                    }
-                    String powerAction = AlarmPreferences.getPowerButtonAction(AlarmActivity.this);
-                    if ("Dismiss".equalsIgnoreCase(powerAction)) {
-                        performDismiss();
-                    } else if ("Remind me later".equalsIgnoreCase(powerAction) || "Snooze".equalsIgnoreCase(powerAction)) {
-                        performSnooze();
-                    }
-                }
-            }
-        };
-
-        // Fast receiver registration so power button reacts promptly without false triggers
-        new Handler(Looper.getMainLooper()).postDelayed(() -> {
-            try {
-                if (!isFinishing() && !isDestroyed()) {
-                    registerReceiver(screenOffReceiver, new IntentFilter(Intent.ACTION_SCREEN_OFF));
-                    isScreenOffReceiverRegistered = true;
-                }
-            } catch (Exception ignored) {}
-        }, 800);
+        // SCREEN_OFF also occurs on timeout and during system transitions.
+        // It cannot reliably identify a physical power-button press.
+        // Keep ringing until an explicit alarm action or configured timeout.
 
         // 5. Listen for external dismiss broadcast (e.g. from notification actions)
         dismissReceiver = new BroadcastReceiver() {
@@ -183,11 +158,7 @@ public class AlarmActivity extends AppCompatActivity {
             }
         };
         IntentFilter dismissFilter = new IntentFilter("com.voiceclock.vc.ACTION_DISMISS_ALARM_ACTIVITY");
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            registerReceiver(dismissReceiver, dismissFilter, Context.RECEIVER_NOT_EXPORTED);
-        } else {
-            registerReceiver(dismissReceiver, dismissFilter);
-        }
+        ContextCompat.registerReceiver(this, dismissReceiver, dismissFilter, ContextCompat.RECEIVER_NOT_EXPORTED);
         isDismissReceiverRegistered = true;
 
         clockView = findViewById(R.id.alarmClock);
@@ -211,90 +182,90 @@ public class AlarmActivity extends AppCompatActivity {
         };
         timeHandler.postDelayed(timeRunnable, 1000);
 
-        // Click and Drag/Swipe gesture listeners
         btnSnooze.setOnClickListener(v -> performSnooze());
         btnDismiss.setOnClickListener(v -> performDismiss());
+        btnSnooze.setContentDescription("Snooze");
+        btnDismiss.setContentDescription("Dismiss");
 
-        btnCenter.setOnTouchListener(new View.OnTouchListener() {
-            private float startX = 0f;
-            private float currentX = 0f;
-            private boolean isDragging = false;
-            private final float thresholdDp = 40f;
-            private final float maxDragDp = 95f;
+        if ("hi".equalsIgnoreCase(AlarmPreferences.getAppLanguage(this))) {
+            btnSnooze.setContentDescription("स्नूज़");
+            btnDismiss.setContentDescription("बंद करें");
+        }
 
-            @Override
-            public boolean onTouch(View v, MotionEvent event) {
-                float density = getResources().getDisplayMetrics().density;
-                float threshold = thresholdDp * density;
-                float maxDrag = maxDragDp * density;
+        // Accept horizontal swipes from the center, either icon, or the screen
+        // background. The labeled buttons also work with taps and accessibility.
+        btnCenter.setOnTouchListener(alarmSwipeListener(btnCenter, false));
+        btnSnooze.setOnTouchListener(alarmSwipeListener(btnCenter, true));
+        btnDismiss.setOnTouchListener(alarmSwipeListener(btnCenter, true));
+        findViewById(R.id.bottomButtonsTrack).setOnTouchListener(alarmSwipeListener(btnCenter, false));
+        findViewById(R.id.bottomControls).setOnTouchListener(alarmSwipeListener(btnCenter, false));
+        findViewById(android.R.id.content).setOnTouchListener(alarmSwipeListener(btnCenter, false));
+    }
 
-                switch (event.getAction()) {
+    private View.OnTouchListener alarmSwipeListener(View center, boolean allowClick) {
+        final float density = getResources().getDisplayMetrics().density;
+        final float threshold = 40f * density;
+        final float maxDrag = 95f * density;
+        final int slop = android.view.ViewConfiguration.get(this).getScaledTouchSlop();
+        return new View.OnTouchListener() {
+            private float downX, downY;
+            private boolean tracking;
+
+            private void reset() {
+                center.animate().translationX(0f).setDuration(160).start();
+                View left = findViewById(R.id.btnSnooze);
+                View right = findViewById(R.id.btnDismiss);
+                left.animate().scaleX(1f).scaleY(1f).alpha(1f).setDuration(160).start();
+                right.animate().scaleX(1f).scaleY(1f).alpha(1f).setDuration(160).start();
+            }
+
+            @Override public boolean onTouch(View view, MotionEvent event) {
+                switch (event.getActionMasked()) {
                     case MotionEvent.ACTION_DOWN:
-                        startX = event.getRawX();
-                        currentX = startX;
-                        isDragging = true;
-                        v.animate().cancel();
+                        downX = event.getRawX();
+                        downY = event.getRawY();
+                        tracking = true;
+                        center.animate().cancel();
                         return true;
-
                     case MotionEvent.ACTION_MOVE:
-                        if (!isDragging) return false;
-                        currentX = event.getRawX();
-                        float deltaX = currentX - startX;
-                        if (deltaX < -maxDrag) deltaX = -maxDrag;
-                        if (deltaX > maxDrag) deltaX = maxDrag;
-
-                        v.setTranslationX(deltaX);
-
-                        if (deltaX < 0) {
-                            float progress = Math.min(1f, Math.abs(deltaX) / threshold);
-                            btnSnooze.setScaleX(1f + progress * 0.3f);
-                            btnSnooze.setScaleY(1f + progress * 0.3f);
-                            btnDismiss.setScaleX(Math.max(0.7f, 1f - progress * 0.3f));
-                            btnDismiss.setAlpha(Math.max(0.2f, 1f - progress * 0.8f));
-                        } else if (deltaX > 0) {
-                            float progress = Math.min(1f, deltaX / threshold);
-                            btnDismiss.setScaleX(1f + progress * 0.3f);
-                            btnDismiss.setScaleY(1f + progress * 0.3f);
-                            btnSnooze.setScaleX(Math.max(0.7f, 1f - progress * 0.3f));
-                            btnSnooze.setAlpha(Math.max(0.2f, 1f - progress * 0.8f));
-                        } else {
-                            btnSnooze.setScaleX(1f);
-                            btnSnooze.setScaleY(1f);
-                            btnSnooze.setAlpha(1f);
-                            btnDismiss.setScaleX(1f);
-                            btnDismiss.setScaleY(1f);
-                            btnDismiss.setAlpha(1f);
+                        if (!tracking) return false;
+                        float dx = event.getRawX() - downX;
+                        if (Math.abs(dx) > slop) {
+                            center.setTranslationX(Math.max(-maxDrag, Math.min(maxDrag, dx)));
+                            float progress = Math.min(1f, Math.abs(dx) / threshold);
+                            View left = findViewById(R.id.btnSnooze);
+                            View right = findViewById(R.id.btnDismiss);
+                            View target = dx < 0 ? left : right;
+                            View other = dx < 0 ? right : left;
+                            target.setScaleX(1f + progress * 0.3f);
+                            target.setScaleY(1f + progress * 0.3f);
+                            other.setScaleX(1f - progress * 0.3f);
+                            other.setScaleY(1f - progress * 0.3f);
+                            other.setAlpha(1f - progress * 0.8f);
                         }
                         return true;
-
                     case MotionEvent.ACTION_UP:
-                        if (!isDragging) return false;
-                        isDragging = false;
-                        currentX = event.getRawX();
-                        float finalDelta = currentX - startX;
-
-                        if (finalDelta <= -threshold) {
-                            performSnooze();
-                        } else if (finalDelta >= threshold) {
-                            performDismiss();
-                        } else {
-                            v.animate().translationX(0f).setDuration(220).start();
-                            btnSnooze.animate().scaleX(1f).scaleY(1f).alpha(1f).setDuration(220).start();
-                            btnDismiss.animate().scaleX(1f).scaleY(1f).alpha(1f).setDuration(220).start();
+                        if (!tracking) return false;
+                        tracking = false;
+                        float x = event.getRawX() - downX;
+                        float y = event.getRawY() - downY;
+                        reset();
+                        if (Math.abs(x) >= threshold && Math.abs(x) > Math.abs(y)) {
+                            if (x < 0) performSnooze();
+                            else performDismiss();
+                        } else if (allowClick && Math.abs(x) <= slop && Math.abs(y) <= slop) {
+                            view.performClick();
                         }
                         return true;
-
                     case MotionEvent.ACTION_CANCEL:
-                        if (!isDragging) return false;
-                        isDragging = false;
-                        v.animate().translationX(0f).setDuration(160).start();
-                        btnSnooze.animate().scaleX(1f).scaleY(1f).alpha(1f).setDuration(160).start();
-                        btnDismiss.animate().scaleX(1f).scaleY(1f).alpha(1f).setDuration(160).start();
+                        tracking = false;
+                        reset();
+                        return true;
+                    default:
                         return true;
                 }
-                return false;
             }
-        });
+        };
     }
 
     @Override
@@ -336,13 +307,10 @@ public class AlarmActivity extends AppCompatActivity {
         hasGainedFocus = false;
 
         String newId = intent != null ? intent.getStringExtra("alarmId") : null;
-        if (newId != null && !AlarmPreferences.isAlarmActive(this, newId)) {
-            AlarmPreferences.SavedAlarm sa = AlarmPreferences.getAlarm(this, newId);
-            if (sa == null && (intent == null || intent.getStringExtra("label") == null)) {
-                Log.w("VOICE_CLOCK", "AlarmActivity onNewIntent: Alarm " + newId + " is deleted or inactive. Finishing!");
-                finishAlarmActivitySilently();
-                return;
-            }
+        if (newId == null || !AlarmPreferences.isAlarmActive(this, newId)) {
+            Log.w("VOICE_CLOCK", "AlarmActivity received an inactive alarm");
+            finishAlarmActivitySilently();
+            return;
         }
 
         // Reacquire screen wake lock with ACQUIRE_CAUSES_WAKEUP to forcefully wake sleeping display
@@ -521,7 +489,7 @@ public class AlarmActivity extends AppCompatActivity {
         }
 
         // Instantly stop ringing service and cut off audio
-        AlarmService.stopRinging(this);
+        AlarmService.stopRinging(this, alarmId);
 
         // Cancel system notifications for this alarm
         AlarmNotificationHelper.cancelAlarmNotification(this, alarmId);
@@ -592,7 +560,7 @@ public class AlarmActivity extends AppCompatActivity {
         }
 
         // Instantly stop current ringing service audio
-        AlarmService.stopRinging(this);
+        AlarmService.stopRinging(this, alarmId);
         AlarmNotificationHelper.cancelAlarmNotification(this, alarmId);
 
         // Inform MainActivity via broadcast
@@ -630,6 +598,13 @@ public class AlarmActivity extends AppCompatActivity {
                     return true;
                 }
                 // Else "Control volume" -> let system handle volume
+            } else if (keyCode == KeyEvent.KEYCODE_POWER && event.getRepeatCount() == 0) {
+                // Most devices reserve Power for the system. Honor the setting
+                // only when Android actually delivers a key event to this activity.
+                String powerAction = AlarmPreferences.getPowerButtonAction(this);
+                if ("Dismiss".equalsIgnoreCase(powerAction)) performDismiss();
+                else if ("Remind me later".equalsIgnoreCase(powerAction) || "Snooze".equalsIgnoreCase(powerAction)) performSnooze();
+                return true;
             } else if (keyCode == KeyEvent.KEYCODE_BACK) {
                 performSnooze();
                 return true;
@@ -646,10 +621,6 @@ public class AlarmActivity extends AppCompatActivity {
         }
         if (vibrator != null) {
             try { vibrator.cancel(); } catch (Exception ignored) {}
-        }
-        if (isScreenOffReceiverRegistered && screenOffReceiver != null) {
-            try { unregisterReceiver(screenOffReceiver); } catch (Exception ignored) {}
-            isScreenOffReceiverRegistered = false;
         }
         if (isDismissReceiverRegistered && dismissReceiver != null) {
             try { unregisterReceiver(dismissReceiver); } catch (Exception ignored) {}

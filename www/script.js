@@ -109,6 +109,61 @@ function initVoiceClockApp() {
     closeButton.focus();
   }
 
+  function showAppConfirm(message, options = {}) {
+    document.querySelector('.app-confirm-backdrop')?.remove();
+    const isHi = userSettings?.appLanguage === 'hi';
+    const backdrop = document.createElement('div');
+    backdrop.className = 'app-confirm-backdrop';
+    backdrop.setAttribute('role', 'presentation');
+    const dialog = document.createElement('section');
+    dialog.className = 'app-confirm-dialog';
+    dialog.setAttribute('role', 'alertdialog');
+    dialog.setAttribute('aria-modal', 'true');
+    dialog.setAttribute('aria-labelledby', 'appConfirmTitle');
+    dialog.setAttribute('aria-describedby', 'appConfirmMessage');
+    const title = document.createElement('h2');
+    title.className = 'app-confirm-title';
+    title.id = 'appConfirmTitle';
+    title.textContent = options.title || (isHi ? 'पुष्टि करें' : 'Please confirm');
+    const body = document.createElement('p');
+    body.className = 'app-confirm-message';
+    body.id = 'appConfirmMessage';
+    body.textContent = message;
+    const actions = document.createElement('div');
+    actions.className = 'app-confirm-actions';
+    const cancel = document.createElement('button');
+    cancel.type = 'button';
+    cancel.className = 'app-confirm-cancel';
+    cancel.textContent = options.cancelLabel || (isHi ? 'रद्द करें' : 'Cancel');
+    const accept = document.createElement('button');
+    accept.type = 'button';
+    accept.className = options.danger ? 'app-confirm-accept danger' : 'app-confirm-accept';
+    accept.textContent = options.confirmLabel || (isHi ? 'जारी रखें' : 'Continue');
+    actions.append(cancel, accept);
+    dialog.append(title, body, actions);
+    backdrop.appendChild(dialog);
+    document.body.appendChild(backdrop);
+
+    return new Promise(resolve => {
+      const finish = value => {
+        document.removeEventListener('keydown', onKeyDown);
+        backdrop.remove();
+        resolve(value);
+      };
+      const onKeyDown = event => {
+        if (event.key === 'Escape') finish(false);
+        if (event.key === 'Enter') finish(document.activeElement === accept);
+      };
+      cancel.addEventListener('click', () => finish(false));
+      accept.addEventListener('click', () => finish(true));
+      backdrop.addEventListener('click', event => {
+        if (event.target === backdrop) finish(false);
+      });
+      document.addEventListener('keydown', onKeyDown);
+      cancel.focus();
+    });
+  }
+
   // -------------------- AUDIO CONTEXT --------------------
   let audioCtx = null, audioUnlocked = false;
   function unlockAudio() {
@@ -183,7 +238,7 @@ function initVoiceClockApp() {
     autoTimezone: true,
     manualTimeOffset: 0,
     manualTimeEnabled: false,
-    silenceAfter: '1 minute',
+    silenceAfter: 'Never',
     snoozeDuration: '10 minutes',
     alarmVolume: 80,
     gradualVolume: 'Off',
@@ -224,7 +279,7 @@ function initVoiceClockApp() {
           userSettings.powerButtonAction || 'Dismiss',
           !!userSettings.timerVibrate,
           snoozeMins,
-          userSettings.silenceAfter || '1 minute',
+          userSettings.silenceAfter || 'Never',
           vol,
           userSettings.gradualVolume || 'Off',
           userSettings.timerSound || '',
@@ -256,6 +311,13 @@ function initVoiceClockApp() {
       tabLabelTasks: 'Tasks',
       tabLabelVoice: 'Voice',
       tabLabelStopwatch: 'Stopwatch',
+      tabLabelFamily: 'F&F',
+      familyTabTitle: 'Family & Friends',
+      familyTabHeading: 'Remind Family and Friends',
+      familyTabDescription: 'Send caring reminders to loved ones and manage reminders you receive.',
+      openFamilyFeatureBtn: 'Open F&F reminders',
+      settingVoiceControlsLabel: 'Manual voice controls',
+      settingVoiceControlsSub: 'Open the microphone controls',
 
       brandTitle: 'VOICE Clock',
       alarmBrandTitle: 'VOICE Clock',
@@ -312,8 +374,8 @@ function initVoiceClockApp() {
       noTasksMsg: 'No tasks yet. Tap + to add a task.',
 
       voiceLangLabel: 'Language:',
-      voiceAssistantActiveHeading: 'Voice Assistant Active (Screen-On)',
-      voiceAssistantActiveDesc: 'Speak in English while screen is on. Say "Set alarm at 7 AM" or "Stop alarm".',
+      voiceAssistantActiveHeading: 'Voice Assistant Active',
+      voiceAssistantActiveDesc: 'Say "Hey Clock" or "Ok Clock", then give your request in English or Hindi. Android shows its mic privacy indicator while listening.',
       voiceBtnLabel: 'Start Voice',
       voiceListening: 'Listening...',
       voiceSub: 'Speak clearly in English',
@@ -355,14 +417,6 @@ function initVoiceClockApp() {
       clearAllNotifsBtn: 'Clear',
       settingRemindFamilyLabel: 'Remind Family and Friends',
       settingRemindFamilySub: 'Send caring reminders to loved ones anywhere',
-      settingEmailConfigLabel: 'Email Service (Brevo API)',
-      settingEmailConfigSub: 'Configure API key for real verification OTP emails',
-      emailConfigModalTitle: 'Email Service Settings',
-      emailConfigModalSub: 'Brevo (Sendinblue) REST API for authentic OTP delivery',
-      lblBrevoApiKey: 'Brevo API Key (xkeysib-...):',
-      lblBrevoSenderEmail: 'Sender Email (verified in Brevo):',
-      lblBrevoSenderName: 'Sender Name:',
-      btnOpenEmailConfig: '⚙ Email Service Settings (Brevo)',
       otpStatusHeading: 'OTP Sent to Email',
       otpStatusDesc: 'Check your inbox and spam folder for the 8-digit verification code.',
       vcCreateTitle: 'Create VC Account',
@@ -387,11 +441,11 @@ function initVoiceClockApp() {
       navReceivedRemindersText: 'Received Reminders',
       navTrustedVcText: 'Trusted VC IDs',
       trustedVcHeading: 'Trusted VC IDs',
-      trustedVcSub: 'Add VC IDs of your loved ones and trusted contacts. Reminders from them will be automatically accepted and scheduled in your Tasks without manual approval.',
+      trustedVcSub: 'Add VC IDs of your loved ones and trusted contacts. Their names can be shown for reference. Incoming reminders require your approval.',
       lblAddTrustedVcId: 'Trusted VC ID:',
       lblTrustedVcName: 'Name / Relationship (Optional):',
       btnAddTrustedVcText: 'Add to Trusted Contacts',
-      trustedVcGuaranteeDesc: 'Whenever a reminder is sent by any of these trusted contacts, Voice Clock automatically verifies the VC ID, accepts it without prompting for approval, and immediately schedules it in your Tasks.',
+      trustedVcGuaranteeDesc: 'VC IDs on public messaging topics cannot verify a sender. Review and accept each incoming reminder before it is scheduled.',
       trustedListHeading: 'Saved Trusted Contacts',
       navMyAccountText: 'My VC Account',
       navNotificationsText: 'Notifications',
@@ -437,7 +491,7 @@ function initVoiceClockApp() {
       allowLocationPermBtn: 'Enable',
 
       privModalTitle: 'Privacy & Security Policy',
-      privModalSub: 'Voice Clock On-Device Architecture',
+      privModalSub: 'Voice Clock Recognition',
       closePrivacyModalBtn: 'Close',
       closeOptionsModalBtn: 'Cancel',
 
@@ -517,6 +571,13 @@ function initVoiceClockApp() {
       tabLabelTasks: 'कार्य',
       tabLabelVoice: 'आवाज़',
       tabLabelStopwatch: 'स्टॉपवॉच',
+      tabLabelFamily: 'परिवार',
+      familyTabTitle: 'परिवार और मित्र',
+      familyTabHeading: 'परिवार और मित्रों को याद दिलाएं',
+      familyTabDescription: 'प्रियजनों को देखभाल भरे रिमाइंडर भेजें और मिले हुए रिमाइंडर प्रबंधित करें।',
+      openFamilyFeatureBtn: 'F&F रिमाइंडर खोलें',
+      settingVoiceControlsLabel: 'आवाज़ नियंत्रण',
+      settingVoiceControlsSub: 'माइक्रोफ़ोन नियंत्रण खोलें',
 
       brandTitle: 'VOICE Clock',
       alarmBrandTitle: 'VOICE Clock',
@@ -573,8 +634,8 @@ function initVoiceClockApp() {
       noTasksMsg: 'कोई कार्य नहीं है। नया कार्य जोड़ने के लिए + दबाएं।',
 
       voiceLangLabel: 'भाषा:',
-      voiceAssistantActiveHeading: 'वॉयस असिस्टेंट सक्रिय (स्क्रीन-ऑन)',
-      voiceAssistantActiveDesc: 'स्क्रीन चालू रहने पर हिंदी में बोलें। बोलें "सुबह 7 बजे का अलार्म लगाओ" या "अलार्म बंद करो"।',
+      voiceAssistantActiveHeading: 'वॉयस असिस्टेंट सक्रिय',
+      voiceAssistantActiveDesc: '“हे क्लॉक” या “ओके क्लॉक” कहकर हिंदी या अंग्रेज़ी में निर्देश दें। सुनते समय Android का माइक गोपनीयता संकेत दिखता है।',
       voiceBtnLabel: 'बोलना शुरू करें',
       voiceListening: 'सुन रहा हूँ...',
       voiceSub: 'हिंदी में स्पष्ट बोलें',
@@ -616,14 +677,6 @@ function initVoiceClockApp() {
       clearAllNotifsBtn: 'हटाएं',
       settingRemindFamilyLabel: 'परिवार और दोस्तों को याद दिलाएं',
       settingRemindFamilySub: 'दूर रहने वाले प्रियजनों को देखभाल भरे रिमाइंडर भेजें',
-      settingEmailConfigLabel: 'ईमेल सेवा (Brevo API)',
-      settingEmailConfigSub: 'वास्तविक OTP ईमेल भेजने के लिए API की दर्ज करें',
-      emailConfigModalTitle: 'ईमेल सेवा सेटिंग्स',
-      emailConfigModalSub: 'प्रामाणिक OTP वितरण हेतु Brevo (Sendinblue) REST API',
-      lblBrevoApiKey: 'Brevo API Key (xkeysib-...):',
-      lblBrevoSenderEmail: 'प्रेषक ईमेल (Brevo में सत्यापित):',
-      lblBrevoSenderName: 'प्रेषक का नाम:',
-      btnOpenEmailConfig: '⚙ ईमेल सेवा सेटिंग्स (Brevo)',
       otpStatusHeading: 'OTP ईमेल पर भेजा गया',
       otpStatusDesc: '8-अंकीय सत्यापन कोड के लिए अपना इनबॉक्स और स्पैम फ़ोल्डर देखें।',
       vcCreateTitle: 'VC खाता बनाएं',
@@ -648,11 +701,11 @@ function initVoiceClockApp() {
       navReceivedRemindersText: 'प्राप्त रिमाइंडर',
       navTrustedVcText: 'विश्वसनीय VC ID',
       trustedVcHeading: 'विश्वसनीय VC ID',
-      trustedVcSub: 'अपने प्रियजनों और विश्वसनीय संपर्कों की VC ID जोड़ें। उनके द्वारा भेजे गए रिमाइंडर बिना अनुमति पूछे स्वतः टास्क में जुड़ जाएंगे।',
+      trustedVcSub: 'संदर्भ के लिए संपर्कों की VC ID जोड़ें। आने वाले रिमाइंडर के लिए आपकी स्वीकृति आवश्यक है।',
       lblAddTrustedVcId: 'विश्वसनीय VC ID:',
       lblTrustedVcName: 'नाम / संबंध (वैकल्पिक):',
       btnAddTrustedVcText: 'विश्वसनीय संपर्क में जोड़ें',
-      trustedVcGuaranteeDesc: 'इन विश्वसनीय संपर्कों से आने वाले रिमाइंडर बिना किसी मैन्युअल पुष्टि के स्वतः स्वीकार होकर आपके टास्क में जुड़ जाएंगे।',
+      trustedVcGuaranteeDesc: 'सार्वजनिक संदेश सेवा पर VC ID से भेजने वाले की पहचान सत्यापित नहीं होती। हर रिमाइंडर की समीक्षा करके उसे स्वीकार करें।',
       trustedListHeading: 'सहेजे गए विश्वसनीय संपर्क',
       navMyAccountText: 'मेरा VC खाता',
       navNotificationsText: 'सूचनाएं',
@@ -698,7 +751,7 @@ function initVoiceClockApp() {
       allowLocationPermBtn: 'सक्षम करें',
 
       privModalTitle: 'गोपनीयता और सुरक्षा नीति',
-      privModalSub: 'वॉयस क्लॉक ऑन-डिवाइस तकनीक',
+      privModalSub: 'वॉयस क्लॉक वाक् पहचान',
       closePrivacyModalBtn: 'बंद करें',
       closeOptionsModalBtn: 'रद्द करें',
 
@@ -896,6 +949,13 @@ function initVoiceClockApp() {
       'tabLabelTasks',
       'tabLabelVoice',
       'tabLabelStopwatch',
+      'tabLabelFamily',
+      'familyTabTitle',
+      'familyTabHeading',
+      'familyTabDescription',
+      'openFamilyFeatureBtn',
+      'settingVoiceControlsLabel',
+      'settingVoiceControlsSub',
       'alarmBrandTitle',
       'alarmFormTitle',
       'taskTabTitle',
@@ -936,14 +996,6 @@ function initVoiceClockApp() {
       'clearAllNotifsBtn',
       'settingRemindFamilyLabel',
       'settingRemindFamilySub',
-      'settingEmailConfigLabel',
-      'settingEmailConfigSub',
-      'emailConfigModalTitle',
-      'emailConfigModalSub',
-      'lblBrevoApiKey',
-      'lblBrevoSenderEmail',
-      'lblBrevoSenderName',
-      'btnOpenEmailConfig',
       'otpStatusHeading',
       'otpStatusDesc',
       'vcCreateTitle',
@@ -1192,23 +1244,23 @@ function initVoiceClockApp() {
     if (voiceHintChipsEl) {
       if (isHi) {
         voiceHintChipsEl.innerHTML = `
-          <span class="hint-chip">"सुबह 7:00 बजे का अलार्म लगाओ"</span>
-          <span class="hint-chip">"शाम 8:00 बजे मीटिंग का अलार्म लगाओ"</span>
-          <span class="hint-chip">"सुबह 7:00 बजे पढ़ाई का अलार्म लगाओ"</span>
-          <span class="hint-chip">"शाम 7:00 बजे पढ़ाई का कार्य बनाओ"</span>
-          <span class="hint-chip">"रात 8:30 बजे दवा लेने का कार्य याद दिलाओ"</span>
-          <span class="hint-chip">"अलार्म बंद करो"</span>
-          <span class="hint-chip">"अलार्म स्नूज़ करो"</span>
+          <span class="hint-chip">"हे क्लॉक सुबह 7:00 बजे का अलार्म लगाओ"</span>
+          <span class="hint-chip">"ओके क्लॉक शाम 8:00 बजे मीटिंग का अलार्म लगाओ"</span>
+          <span class="hint-chip">"हे क्लॉक सुबह 7:00 बजे पढ़ाई का अलार्म लगाओ"</span>
+          <span class="hint-chip">"ओके क्लॉक शाम 7:00 बजे पढ़ाई का कार्य बनाओ"</span>
+          <span class="hint-chip">"हे क्लॉक रात 8:30 बजे दवा लेने का कार्य याद दिलाओ"</span>
+          <span class="hint-chip">"ओके क्लॉक अलार्म बंद करो"</span>
+          <span class="hint-chip">"हे क्लॉक अलार्म स्नूज़ करो"</span>
         `;
       } else {
         voiceHintChipsEl.innerHTML = `
-          <span class="hint-chip">"Set alarm at 7:00 AM"</span>
-          <span class="hint-chip">"Set alarm at 8:00 PM for meeting"</span>
-          <span class="hint-chip">"Set alarm at 7:00 AM for study"</span>
-          <span class="hint-chip">"Create task for study at 7:00 PM"</span>
-          <span class="hint-chip">"Remind me to take medicine at 8:30 PM"</span>
-          <span class="hint-chip">"Stop alarm"</span>
-          <span class="hint-chip">"Snooze alarm"</span>
+          <span class="hint-chip">"Hey Clock set alarm at 7:00 AM"</span>
+          <span class="hint-chip">"Ok Clock set alarm at 8:00 PM for meeting"</span>
+          <span class="hint-chip">"Hey Clock set alarm at 7:00 AM for study"</span>
+          <span class="hint-chip">"Ok Clock create task for study at 7:00 PM"</span>
+          <span class="hint-chip">"Hey Clock remind me to take medicine at 8:30 PM"</span>
+          <span class="hint-chip">"Ok Clock stop alarm"</span>
+          <span class="hint-chip">"Hey Clock snooze alarm"</span>
         `;
       }
     }
@@ -1238,16 +1290,16 @@ function initVoiceClockApp() {
     const privBody = $('privModalBody');
     if (privBody) {
       privBody.innerHTML = isHi
-        ? `<p><strong>1. शून्य वॉयस रिकॉर्डिंग:</strong> वॉयस क्लॉक आपकी आवाज़ को डिस्क पर सहेजता नहीं है और न ही किसी क्लाउड पर अपलोड करता है।</p>
-           <p><strong>2. स्थानीय पहचान:</strong> सभी वॉयस निर्देश सीधे आपके डिवाइस पर संसाधित होते हैं।</p>
+        ? `<p><strong>1. वॉयस प्रोसेसिंग:</strong> वॉयस क्लॉक माइक्रोफ़ोन ऑडियो सहेजता नहीं है। Android की वाक् पहचान सेवा आवाज़ संसाधित करती है; यह सेवा और भाषा पैक के अनुसार डिवाइस पर या नेटवर्क से काम कर सकती है।</p>
+           <p><strong>2. वॉयस निर्देश:</strong> पहचाने गए शब्दों से वॉयस क्लॉक अलार्म और कार्य बनाता या नियंत्रित करता है।</p>
            <p><strong>3. स्थान गोपनीयता:</strong> समय क्षेत्र के लिए लिया गया स्थान केवल स्थानीय मेमोरी में उपयोग होता है और तुरंत हटा दिया जाता है।</p>
-           <p><strong>4. बैटरी बचत:</strong> स्क्रीन बंद होते ही माइक्रोफ़ोन स्वतः निष्क्रिय हो जाता है।</p>
-           <p><strong>5. निर्माता:</strong> <span class="owner-secret-tap">आयुष कुमार सिंह</span> (2026)।</p>`
-        : `<p><strong>1. Zero Voice Recording Retention:</strong> Voice Clock does not record or store your voice audio on disk or upload it to any third-party cloud.</p>
-           <p><strong>2. Local Speech Recognition:</strong> Voice commands are analyzed directly on your device using native speech recognizers.</p>
+           <p><strong>4. वॉयस नियंत्रण:</strong> “बोलना बंद करें” दबाने या ऐप को Recents से हटाने पर सुनना बंद हो जाता है।</p>
+           <p><strong>5. निर्माता:</strong> आयुष कुमार सिंह (2026)।</p>`
+        : `<p><strong>1. Voice processing:</strong> Voice Clock does not save microphone audio. Android's speech recognition service processes speech; whether it uses on-device or network processing depends on the service and language packs installed on your phone.</p>
+           <p><strong>2. Voice commands:</strong> Voice Clock uses the recognized words to create or control alarms and tasks.</p>
            <p><strong>3. Location Privacy:</strong> When automatic time zone detection is enabled, geolocation coordinates are used strictly in local memory to match timezone offsets and are discarded immediately.</p>
-           <p><strong>4. Battery Efficiency:</strong> Voice Clock automatically shuts down microphone listeners when your device screen turns off, saving battery.</p>
-           <p><strong>5. Created By:</strong> <span class="owner-secret-tap">Ayush Kumar Singh</span> (2026).</p>`;
+           <p><strong>4. Voice control:</strong> Listening stops when you tap Stop Voice or remove the app from Recents.</p>
+           <p><strong>5. Created By:</strong> Ayush Kumar Singh (2026).</p>`;
     }
 
     updateDayPillsLanguage(isHi);
@@ -1503,7 +1555,7 @@ function initVoiceClockApp() {
     allTabContents.forEach(c => c.classList.toggle('active', c.id === tabId));
 
     // Close any open overlay pages when switching tabs
-    ['settingsView', 'aboutView', 'softwareUpdateView', 'timezoneView', 'optionsDialogModal', 'locationPrivacyModal', 'privacyPolicyModal', 'dateTimeModal', 'notificationsView', 'vcAccountCreateView', 'vcOtpVerifyView', 'remindFamilyHubView'].forEach(id => {
+    ['settingsView', 'aboutView', 'softwareUpdateView', 'timezoneView', 'optionsDialogModal', 'locationPrivacyModal', 'privacyPolicyModal', 'dateTimeModal', 'alarmHealthView', 'notificationsView', 'vcAccountCreateView', 'vcOtpVerifyView', 'remindFamilyHubView'].forEach(id => {
       const el = $(id);
       if (el) el.classList.add('hidden');
     });
@@ -1521,6 +1573,8 @@ function initVoiceClockApp() {
       $('taskFormView')?.classList.add('hidden');
       $('taskEditView')?.classList.add('hidden');
       $('taskListView')?.classList.remove('hidden');
+    } else if (tabId === 'familyTab') {
+      openFamilyFeature();
     }
   }
   window.switchToTab = switchToTab;
@@ -1571,9 +1625,14 @@ function initVoiceClockApp() {
       $('familySidebarOverlay')?.classList.add('hidden');
       return true;
     }
+    const healthView = $('alarmHealthView');
+    if (healthView && !healthView.classList.contains('hidden')) {
+      healthView.classList.add('hidden');
+      return true;
+    }
     const notifView = $('notificationsView');
     if (notifView && !notifView.classList.contains('hidden')) {
-      notifView.classList.add('hidden');
+      closeNotifications();
       return true;
     }
     const familyHub = $('remindFamilyHubView');
@@ -1658,6 +1717,191 @@ function initVoiceClockApp() {
       if (settingsView) settingsView.classList.remove('hidden');
     });
   });
+  const APP_ACTIVITY_KEY = 'vc_activity_log';
+  const HIDDEN_HEALTH_EVENTS_KEY = 'vc_hidden_alarm_health_events';
+  let appActivityItems = [];
+  try {
+    const savedActivity = JSON.parse(localStorage.getItem(APP_ACTIVITY_KEY) || '[]');
+    if (Array.isArray(savedActivity)) appActivityItems = savedActivity;
+  } catch (_) {}
+
+  function saveAppActivity() {
+    try { localStorage.setItem(APP_ACTIVITY_KEY, JSON.stringify(appActivityItems.slice(0, 500))); } catch (_) {}
+  }
+
+  function recordAppActivity(title, detail = '') {
+    appActivityItems.unshift({
+      id: 'ACT' + Date.now() + Math.random().toString(36).slice(2, 7),
+      title: String(title || 'App activity'),
+      detail: String(detail || ''),
+      time: Date.now()
+    });
+    if (appActivityItems.length > 500) appActivityItems.length = 500;
+    saveAppActivity();
+  }
+
+  function nativeHealthEventKey(event) {
+    return [event.event || '', event.time || '', event.id || '', event.expected || ''].join('|');
+  }
+
+  function readHiddenHealthEventKeys() {
+    try {
+      const keys = JSON.parse(localStorage.getItem(HIDDEN_HEALTH_EVENTS_KEY) || '[]');
+      return new Set(Array.isArray(keys) ? keys : []);
+    } catch (_) { return new Set(); }
+  }
+
+  function renderActivityLog(health) {
+    const list = $('alarmHealthEvents');
+    if (!list) return;
+    list.replaceChildren();
+    const hidden = readHiddenHealthEventKeys();
+    const names = {
+      scheduled: 'Scheduled', delivered: 'Delivered', foreground: 'Service started',
+      speech_started: 'Speech started', file_audio_started: 'Audio started',
+      backup_audio_started: 'Backup audio started', exact_permission_denied: 'Exact access denied',
+      schedule_failed: 'Scheduling failed', service_start_failed: 'Service start failed',
+      foreground_failed: 'Foreground start failed', file_audio_failed: 'Audio failed',
+      backup_schedule_failed: 'Backup scheduling failed', overdue_recovery: 'Overdue alarm recovered',
+      cpu_protection_started: 'CPU protection started', cpu_protection_stopped: 'CPU protection stopped',
+      cpu_protection_failed: 'CPU protection failed', cpu_protection_dispatch: 'Protected alarm dispatched'
+    };
+    const rows = [];
+    (health?.events || []).forEach(event => {
+      const key = nativeHealthEventKey(event);
+      if (hidden.has(key)) return;
+      const kind = String(event.id || '').startsWith('TSK') ? 'Task' : 'Alarm';
+      const delay = event.expected && event.event === 'delivered'
+        ? `Delivery delay: ${Number(event.time) - Number(event.expected)} ms` : '';
+      rows.push({
+        key: 'native:' + key,
+        nativeKey: key,
+        nativeEvent: event,
+        title: `${kind} ${names[event.event] || event.event || 'event'}`,
+        detail: delay,
+        time: Number(event.time) || 0
+      });
+    });
+    appActivityItems.forEach(item => rows.push({
+      key: 'app:' + item.id,
+      appId: item.id,
+      title: item.title,
+      detail: item.detail,
+      time: Number(item.time) || 0
+    }));
+    rows.sort((a, b) => b.time - a.time);
+
+    if (!rows.length) {
+      const empty = document.createElement('div');
+      empty.className = 'activity-log-row';
+      empty.textContent = userSettings.appLanguage === 'hi' ? 'अभी कोई गतिविधि दर्ज नहीं है।' : 'No activity recorded yet.';
+      list.appendChild(empty);
+      return;
+    }
+    rows.forEach(item => {
+      const row = document.createElement('div');
+      row.className = 'activity-log-row';
+      const copy = document.createElement('div');
+      copy.className = 'activity-log-copy';
+      const title = document.createElement('div');
+      title.className = 'activity-log-title';
+      title.textContent = item.title;
+      copy.appendChild(title);
+      const meta = document.createElement('div');
+      meta.className = 'activity-log-meta';
+      if (item.detail) {
+        const detail = document.createElement('span');
+        detail.className = 'activity-log-detail';
+        detail.textContent = item.detail;
+        meta.appendChild(detail);
+      }
+      if (item.time) {
+        const time = document.createElement('time');
+        time.className = 'activity-log-time';
+        time.dateTime = new Date(item.time).toISOString();
+        time.textContent = new Date(item.time).toLocaleString();
+        meta.appendChild(time);
+      }
+      if (meta.childElementCount) copy.appendChild(meta);
+      const remove = document.createElement('button');
+      remove.type = 'button';
+      remove.className = 'activity-log-delete';
+      remove.setAttribute('aria-label', userSettings.appLanguage === 'hi' ? 'लॉग हटाएं' : 'Delete log row');
+      remove.title = userSettings.appLanguage === 'hi' ? 'लॉग हटाएं' : 'Delete log row';
+      remove.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 3h8l1 2h4v2H3V5h4l1-2Zm-2 6h12l-1 12H7L6 9Zm3 2v8h2v-8H9Zm4 0v8h2v-8h-2Z"/></svg>';
+      remove.addEventListener('click', () => {
+        if (item.nativeKey) {
+          const nextHidden = readHiddenHealthEventKeys();
+          try {
+            if (typeof window.AndroidVoice?.deleteAlarmHealthEvent === 'function') {
+              const event = item.nativeEvent;
+              window.AndroidVoice.deleteAlarmHealthEvent(event.event || '', Number(event.time) || 0,
+                event.id || '', Number(event.expected) || 0);
+            } else {
+              nextHidden.add(item.nativeKey);
+            }
+          } catch (_) { nextHidden.add(item.nativeKey); }
+          localStorage.setItem(HIDDEN_HEALTH_EVENTS_KEY, JSON.stringify([...nextHidden]));
+        } else {
+          appActivityItems = appActivityItems.filter(entry => entry.id !== item.appId);
+          saveAppActivity();
+        }
+        renderAlarmHealth();
+      });
+      row.append(copy, remove);
+      list.appendChild(row);
+    });
+  }
+
+  async function clearActivityLog() {
+    const isHi = userSettings.appLanguage === 'hi';
+    if (!await showAppConfirm(isHi ? 'क्या आप सभी गतिविधि लॉग हटाना चाहते हैं?' : 'Delete all activity logs?', {
+      title: isHi ? 'सभी गतिविधि लॉग हटाएं?' : 'Clear all activity?',
+      confirmLabel: isHi ? 'सभी हटाएं' : 'Clear all',
+      danger: true
+    })) return;
+    appActivityItems = [];
+    saveAppActivity();
+    let health = null;
+    try { health = JSON.parse(window.AndroidVoice?.getAlarmHealthJson?.() || 'null'); } catch (_) {}
+    if (typeof window.AndroidVoice?.clearAlarmHealthEvents === 'function') {
+      try {
+        window.AndroidVoice.clearAlarmHealthEvents();
+        localStorage.setItem(HIDDEN_HEALTH_EVENTS_KEY, '[]');
+      } catch (_) {
+        const hidden = readHiddenHealthEventKeys();
+        (health?.events || []).forEach(event => hidden.add(nativeHealthEventKey(event)));
+        localStorage.setItem(HIDDEN_HEALTH_EVENTS_KEY, JSON.stringify([...hidden]));
+      }
+    } else {
+      const hidden = readHiddenHealthEventKeys();
+      (health?.events || []).forEach(event => hidden.add(nativeHealthEventKey(event)));
+      localStorage.setItem(HIDDEN_HEALTH_EVENTS_KEY, JSON.stringify([...hidden]));
+    }
+    renderAlarmHealth();
+  }
+  $('clearActivityLogBtn')?.addEventListener('click', clearActivityLog);
+
+  function renderAlarmHealth() {
+    if (!$('alarmHealthEvents')) return;
+    let health;
+    try { health = JSON.parse(window.AndroidVoice?.getAlarmHealthJson?.() || 'null'); } catch (e) {}
+    renderActivityLog(health);
+  }
+  $('settingAlarmHealthBtn')?.addEventListener('click', () => {
+    renderAlarmHealth();
+    $('alarmHealthView')?.classList.remove('hidden');
+  });
+  $('closeAlarmHealthBtn')?.addEventListener('click', () => $('alarmHealthView')?.classList.add('hidden'));
+  $('reviewAlarmPermissionsBtn')?.addEventListener('click', () => {
+    if (typeof window.AndroidVoice?.reviewAlarmPermissions === 'function') {
+      window.AndroidVoice.reviewAlarmPermissions();
+    } else {
+      showPopup(userSettings.appLanguage === 'hi'
+        ? 'Android ऐप में अनुमति सेटिंग उपलब्ध हैं।' : 'Permission settings are available in the Android app.');
+    }
+  });
+  window.addEventListener('focus', renderAlarmHealth);
   closeSettingsBtn?.addEventListener('click', () => {
     if (settingsView) settingsView.classList.add('hidden');
   });
@@ -1763,7 +2007,7 @@ function initVoiceClockApp() {
       $('settingHomeTimeZoneSub').textContent = `${autoPrefix}${tzDisplay}`;
     }
     if ($('settingSilenceAfterSub')) {
-      const s = userSettings.silenceAfter || '1 minute';
+      const s = userSettings.silenceAfter || 'Never';
       const silenceMapHi = {
         '1 minute': '1 मिनट',
         '5 minutes': '5 मिनट',
@@ -1890,7 +2134,7 @@ function initVoiceClockApp() {
         { label: '20 minutes', value: '20 minutes', sub: 'Stop alarm after 20 minutes of ringing' },
         { label: 'Never', value: 'Never', sub: 'Keep ringing until manually dismissed or snoozed' }
       ],
-      currentValue: userSettings.silenceAfter || '1 minute',
+      currentValue: userSettings.silenceAfter || 'Never',
       onSelect: (val) => {
         userSettings.silenceAfter = val;
         saveSettings();
@@ -2552,108 +2796,27 @@ function initVoiceClockApp() {
     }, 1200);
   }
 
-  // User decides to Update to New Version
-  applyRealtimeUpdateBtn?.addEventListener('click', async () => {
+  function trustedReleaseUrl(value) {
+    try {
+      const url = new URL(value);
+      const prefix = '/Abhimanyu-Singh27/Voice_Clock/releases';
+      if (url.protocol !== 'https:' || url.hostname !== 'github.com' || url.port ||
+          url.username || url.password || (url.pathname !== prefix && !url.pathname.startsWith(prefix + '/'))) return null;
+      return url.href;
+    } catch (e) { return null; }
+  }
+
+  applyRealtimeUpdateBtn?.addEventListener('click', () => {
     const isHi = userSettings.appLanguage === 'hi';
     const targetRelease = pendingUpdateRelease || APP_RELEASES[0];
-
-    // If an APK or browser download URL is available
-    if (targetRelease && targetRelease.downloadUrl) {
-      if (window.AndroidVoice && typeof window.AndroidVoice.openUrl === 'function') {
-        window.AndroidVoice.openUrl(targetRelease.downloadUrl);
-      } else {
-        window.open(targetRelease.downloadUrl, '_system');
-      }
-      showPopup(isHi ? 'डाउनलोड शुरू हो रहा है! APK डाउनलोड होने पर उस पर टैप करके इंस्टॉल करें।' : 'Opening download in browser! Tap the downloaded APK to install the update.');
+    const url = trustedReleaseUrl(targetRelease?.downloadUrl);
+    if (!url) {
+      showPopup(isHi ? 'सुरक्षित रिलीज़ लिंक उपलब्ध नहीं है।' : 'A trusted GitHub release link is unavailable.');
       return;
     }
-
-    newVersionCard?.classList.add('hidden');
-    swProgressCard?.classList.remove('hidden');
-
-    let otaJsCode = null;
-    let otaCssCode = null;
-
-    if (targetRelease.scriptUrl) {
-      try {
-        const resp = await fetch(targetRelease.scriptUrl + '?t=' + Date.now());
-        if (resp.ok) otaJsCode = await resp.text();
-      } catch (e) {
-        console.log('OTA fetch script notice:', e);
-      }
-    }
-    if (targetRelease.cssUrl) {
-      try {
-        const resp = await fetch(targetRelease.cssUrl + '?t=' + Date.now());
-        if (resp.ok) otaCssCode = await resp.text();
-      } catch (e) {
-        console.log('OTA fetch css notice:', e);
-      }
-    }
-
-    let progress = 0;
-    const interval = setInterval(() => {
-      progress += Math.floor(Math.random() * 18) + 12;
-      if (progress > 100) progress = 100;
-
-      if (swProgressBar) swProgressBar.style.width = `${progress}%`;
-      if (swProgressPercent) swProgressPercent.textContent = `${progress}%`;
-
-      if (progress < 40) {
-        if (swProgressLabel) swProgressLabel.textContent = isHi ? 'अपडेट पैकेज डाउनलोड हो रहा है...' : 'Downloading Update Package...';
-      } else if (progress < 80) {
-        if (swProgressLabel) swProgressLabel.textContent = isHi ? 'चेकसम और डिजिटल हस्ताक्षर सत्यापित हो रहे हैं...' : 'Verifying Checksum & Signatures...';
-      } else if (progress < 100) {
-        if (swProgressLabel) swProgressLabel.textContent = isHi ? 'नया कोड और एसेट्स लागू हो रहे हैं...' : 'Applying Update Package...';
-      } else {
-        clearInterval(interval);
-        if (swProgressLabel) swProgressLabel.textContent = isHi ? '✓ अपडेट पूर्ण हुआ! अंतिम रूप दिया जा रहा है...' : '✓ Update Complete! Finalizing...';
-
-        // Apply update in persistent state
-        installedVersion = targetRelease.version;
-        localStorage.setItem('vc_installed_version', installedVersion);
-        localStorage.removeItem('vc_pending_update');
-        pendingUpdateRelease = null;
-
-        if (otaJsCode) {
-          localStorage.setItem('vc_ota_js', otaJsCode);
-        }
-        if (otaCssCode) {
-          localStorage.setItem('vc_ota_css', otaCssCode);
-        }
-
-        // Add to persistent release history
-        if (!APP_RELEASES.some(r => r.version === targetRelease.version)) {
-          APP_RELEASES.unshift({
-            version: targetRelease.version,
-            date: targetRelease.date || 'Today',
-            type: targetRelease.type || 'OTA Live Update',
-            size: targetRelease.size || '~1.5 MB',
-            changelog: targetRelease.changelog || ['New features and improvements']
-          });
-          localStorage.setItem('vc_release_history', JSON.stringify(APP_RELEASES));
-        }
-
-        // Register any new features into feature registry
-        if (targetRelease.features) {
-          targetRelease.features.forEach(f => {
-            if (!APP_FEATURE_REGISTRY.some(x => x.id === f.id)) {
-              APP_FEATURE_REGISTRY.push(f);
-            }
-          });
-        }
-
-        refreshSettingsUpdateBadge();
-        applySettingDisplays();
-
-        setTimeout(() => {
-          showPopup(isHi ? `🎉 वॉयस क्लॉक सफलतापूर्वक v${installedVersion} में अपडेट हो गया!` : `🎉 Voice Clock updated to v${installedVersion}!`);
-          setTimeout(() => {
-            window.location.reload();
-          }, 800);
-        }, 600);
-      }
-    }, 280);
+    if (typeof window.AndroidVoice?.openUrl === 'function') window.AndroidVoice.openUrl(url);
+    else window.open(url, '_system', 'noopener,noreferrer');
+    showPopup(isHi ? 'डाउनलोड खोल रहा है।' : 'Opening the GitHub release in your browser.');
   });
 
   // User decides not to update now
@@ -2877,7 +3040,7 @@ function initVoiceClockApp() {
     });
 
     if (filtered.length === 0) {
-      timezoneList.innerHTML = `<div style="text-align:center;padding:24px;color:var(--muted);font-size:14px;">${isHi ? `"${filterText}" से मेल खाता कोई शहर नहीं मिला` : `No cities matching "${filterText}"`}</div>`;
+      timezoneList.innerHTML = `<div style="text-align:center;padding:24px;color:var(--muted);font-size:14px;">${isHi ? `"${escapeHtml(filterText)}" से मेल खाता कोई शहर नहीं मिला` : `No cities matching "${escapeHtml(filterText)}"`}</div>`;
       return;
     }
 
@@ -3276,6 +3439,59 @@ function initVoiceClockApp() {
     return dateAtHomeTimeZone(fallbackDay.getUTCFullYear(), fallbackDay.getUTCMonth() + 1, fallbackDay.getUTCDate(), targetH, targetM);
   }
 
+  function prepareScheduledItemAfterEnable(item, kind) {
+    const now = Date.now();
+    const scheduledAt = Number(item.snoozedUntil || item.nextRepeatAt || item.time);
+    const missed = Number.isFinite(scheduledAt) && scheduledAt <= now;
+    let nextAt = scheduledAt;
+
+    if (item.repeatDays && item.repeatDays.length > 0 && missed) {
+      const base = new Date(Number(item.time));
+      const parts = getTimeZoneDateParts(base);
+      const targetH = typeof item.baseH === 'number' ? item.baseH : parts.hour;
+      const targetM = typeof item.baseM === 'number' ? item.baseM : parts.minute;
+      nextAt = getNextOccurrenceForDays(targetH, targetM, item.repeatDays).getTime();
+      item.time = new Date(nextAt);
+      item.snoozedUntil = null;
+      item.nextRepeatAt = null;
+    } else if (item.intervalMs > 0) {
+      const interval = Number(item.intervalMs);
+      if (!Number.isFinite(nextAt) || nextAt <= 0) nextAt = now + interval;
+      if (nextAt <= now) nextAt += (Math.floor((now - nextAt) / interval) + 1) * interval;
+      item.nextRepeatAt = nextAt;
+      item.snoozedUntil = nextAt;
+    } else if (!Number.isFinite(nextAt) || nextAt <= now) {
+      const base = new Date(Number(item.time));
+      const parts = getTimeZoneDateParts(base);
+      let next = dateAtHomeTimeZone(parts.year, parts.month, parts.day, parts.hour, parts.minute);
+      while (next.getTime() <= now) {
+        const nextParts = getTimeZoneDateParts(next);
+        next = dateAtHomeTimeZone(nextParts.year, nextParts.month, nextParts.day + 1, parts.hour, parts.minute);
+      }
+      nextAt = next.getTime();
+      item.time = next;
+      item.snoozedUntil = null;
+      item.nextRepeatAt = null;
+    }
+
+    if (missed) {
+      const isHi = userSettings.appLanguage === 'hi';
+      const itemName = kind === 'task' ? (item.title || (isHi ? 'कार्य' : 'Task')) : (item.label || (isHi ? 'अलार्म' : 'Alarm'));
+      const timeText = formatAlarmTimeString(new Date(scheduledAt));
+      const title = isHi ? (kind === 'task' ? 'छूटा हुआ कार्य' : 'छूटा हुआ अलार्म') : (kind === 'task' ? 'Missed task' : 'Missed alarm');
+      const message = isHi
+        ? `“${itemName}” ${timeText} का समय बंद रहने पर निकल गया। इसे अगली निर्धारित समय के लिए सेट किया गया है।`
+        : `“${itemName}” scheduled for ${timeText} passed while it was disabled. It has been set for its next scheduled time.`;
+      if (window.AndroidVoice && typeof window.AndroidVoice.showMissedScheduleNotification === 'function') {
+        window.AndroidVoice.showMissedScheduleNotification(title, message);
+      } else {
+        showPopup(message, 'missed');
+      }
+    }
+
+    return item.intervalMs > 0 ? (item.nextRepeatAt || nextAt) : nextAt;
+  }
+
   function advanceAlarmToNextRepeatDay(al) {
     if (!al.repeatDays || al.repeatDays.length === 0) return;
     const d = new Date(al.time);
@@ -3349,7 +3565,12 @@ function initVoiceClockApp() {
     const durationMs = getSnoozeDurationMinutes(item) * 60000;
     if (item?.snoozeMode === 'from_now') return snoozedAt + durationMs;
 
-    const scheduledTime = item?.time instanceof Date ? item.time.getTime() : new Date(item?.time).getTime();
+    const currentOccurrence = item?.ringing ? Number(item.currentScheduledTime) : 0;
+    const pendingOccurrence = Number(item?.snoozedUntil);
+    const fallbackTime = item?.time instanceof Date ? item.time.getTime() : new Date(item?.time).getTime();
+    const scheduledTime = currentOccurrence > 0
+      ? currentOccurrence
+      : (pendingOccurrence > 0 ? pendingOccurrence : fallbackTime);
     if (!Number.isFinite(scheduledTime)) return snoozedAt + durationMs;
     if (snoozedAt < scheduledTime) return scheduledTime + durationMs;
     let nextTime = scheduledTime + (Math.floor((snoozedAt - scheduledTime) / durationMs) + 1) * durationMs;
@@ -3609,6 +3830,7 @@ function initVoiceClockApp() {
     if (!id) return;
     stopAlarmAudio(id);
     const al = alarms.find(a => a.id === id);
+    if (al) recordAppActivity(userSettings.appLanguage === 'hi' ? 'अलार्म हटाया गया' : 'Alarm deleted', al.label || 'Alarm');
     if (al && al.loopTimeout) {
       clearTimeout(al.loopTimeout);
       al.loopTimeout = null;
@@ -3781,6 +4003,7 @@ function initVoiceClockApp() {
       );
     }
     syncNativeRepeatDays(al);
+    recordAppActivity(isHi ? 'अलार्म जोड़ा गया' : 'Alarm added', `${al.label} · ${formatAlarmTimeString(al.time)}`);
 
     // Reset inputs completely
     resetAlarmForm();
@@ -3866,6 +4089,7 @@ function initVoiceClockApp() {
     alarms.forEach(al => {
       const card = document.createElement('div');
       card.className = `alarm-item-card ${al.enabled === false ? 'disabled' : ''}`;
+      card.dataset.alarmMode = isCasualAlarmRecord(al) ? 'casual' : 'advanced';
       const timeStr = formatAlarmTimeString(al.time);
       const snoozeUntil = al.snoozedUntil > Date.now()
         ? al.snoozedUntil
@@ -3874,16 +4098,16 @@ function initVoiceClockApp() {
       const subStr = (al.label && al.label !== 'Alarm' ? `${al.label} • ` : '') + getAlarmSubtitle(al);
 
       card.innerHTML = `
-        <div class="alarm-item-left" data-id="${al.id}" style="cursor:pointer;" title="${isHi ? 'अलार्म संपादित करने के लिए क्लिक करें' : 'Click to edit alarm'}">
+        <div class="alarm-item-left" data-id="${escapeHtml(al.id)}" style="cursor:pointer;" title="${isHi ? 'अलार्म संपादित करने के लिए क्लिक करें' : 'Click to edit alarm'}">
           <div class="alarm-item-time">${timeStr} ${snoozeBadge}</div>
-          <div class="alarm-item-sub">${subStr}</div>
+          <div class="alarm-item-sub">${escapeHtml(subStr)}</div>
         </div>
         <div class="alarm-item-right">
           <label class="switch-container">
-            <input type="checkbox" class="alarm-toggle-checkbox" data-id="${al.id}" ${al.enabled !== false ? 'checked' : ''}>
+            <input type="checkbox" class="alarm-toggle-checkbox" data-id="${escapeHtml(al.id)}" ${al.enabled !== false ? 'checked' : ''}>
             <span class="slider round"></span>
           </label>
-          <button class="alarm-delete-btn" data-id="${al.id}" aria-label="Delete">
+          <button class="alarm-delete-btn" data-id="${escapeHtml(al.id)}" aria-label="Delete">
             <svg viewBox="0 0 24 24" width="20" height="20">
               <path fill="currentColor" d="M6 19c0 1.1.9 2 2 2h8c1.1 0 2-.9 2-2V7H6v12zM19 4h-3.5l-1-1h-5l-1 1H5v2h14V4z"/>
             </svg>
@@ -3908,6 +4132,9 @@ function initVoiceClockApp() {
         const al = alarms.find(a => a.id === id);
         if (!al) return;
         al.enabled = e.target.checked;
+        recordAppActivity(al.enabled
+          ? (userSettings.appLanguage === 'hi' ? 'अलार्म चालू किया गया' : 'Alarm enabled')
+          : (userSettings.appLanguage === 'hi' ? 'अलार्म बंद किया गया' : 'Alarm disabled'), al.label || 'Alarm');
 
         if (!al.enabled) {
           stopAlarmAudio(id);
@@ -3915,20 +4142,9 @@ function initVoiceClockApp() {
             window.AndroidVoice.cancelAlarm(id);
           }
         } else {
-          // If enabled, ensure future trigger
-          if (al.repeatDays && al.repeatDays.length > 0) {
-            const d = new Date(al.time);
-            const parts = getTimeZoneDateParts(d);
-            al.time = getNextOccurrenceForDays(parts.hour, parts.minute, al.repeatDays);
-          } else if (new Date(al.time).getTime() <= Date.now()) {
-            let next = new Date(al.time);
-            while (next.getTime() <= Date.now()) {
-              next.setDate(next.getDate() + 1);
-            }
-            al.time = next;
-          }
+          const nextAt = prepareScheduledItemAfterEnable(al, 'alarm');
           if (window.AndroidVoice && window.AndroidVoice.scheduleAlarm) {
-            window.AndroidVoice.scheduleAlarm(al.id, al.time.getTime(), al.label, al.mode, al.ttsText, al.voice || 'female_1', al.intervalMs || 0);
+            window.AndroidVoice.scheduleAlarm(al.id, nextAt, al.label, al.mode, al.ttsText, al.voice || 'female_1', al.intervalMs || 0);
           }
           syncNativeRepeatDays(al);
         }
@@ -3984,6 +4200,7 @@ function initVoiceClockApp() {
     if ($('editAlarmVoice')) $('editAlarmVoice').value = al.voice || 'female_1';
 
     const isCasualAlarm = isCasualAlarmRecord(al);
+    $('alarmEditView')?.setAttribute('data-alarm-mode', isCasualAlarm ? 'casual' : 'advanced');
     $('editAlarmAdvancedRepeatControls')?.classList.toggle('hidden', isCasualAlarm);
     if ($('editAlarmSnoozeMode')) $('editAlarmSnoozeMode').value = al.snoozeMode || 'scheduled';
 
@@ -4161,6 +4378,7 @@ function initVoiceClockApp() {
     $('alarmListView')?.classList.remove('hidden');
     renderAlarms();
     currentEditingAlarmId = null;
+    recordAppActivity(isHi ? 'अलार्म अपडेट किया गया' : 'Alarm updated', `${al.label} · ${formatAlarmTimeString(al.time)}`);
     showPopup(isHi ? 'अलार्म अपडेट कर दिया गया' : 'Alarm updated');
   });
 
@@ -4189,7 +4407,8 @@ function initVoiceClockApp() {
       inAppAutoSilenceTimer = null;
     }
     const val = (userSettings && userSettings.silenceAfter) ? userSettings.silenceAfter : '1 minute';
-    if (val === 'Never') return;
+    // Android owns the ringing timeout while the native service is active.
+    if (window.AndroidVoice || val === 'Never') return;
     const mins = parseInt(val, 10) || 1;
     inAppAutoSilenceTimer = setTimeout(() => {
       // A paused WebView can deliver the old ring's timer after native snooze or re-ring.
@@ -4229,6 +4448,10 @@ function initVoiceClockApp() {
       if (new Date(al.time).getTime() > Date.now()) return;
     }
 
+    const pendingOccurrence = Number(al.snoozedUntil);
+    al.currentScheduledTime = pendingOccurrence > 0
+      ? pendingOccurrence
+      : (al.time instanceof Date ? al.time.getTime() : new Date(al.time).getTime());
     al.nextRepeatAt = getNextIntervalRepeatAt(al);
     al.ringing = true;
     al.snoozedUntil = null;
@@ -4473,6 +4696,7 @@ function initVoiceClockApp() {
     const snoozeMins = getSnoozeDurationMinutes(al);
     const nowMs = Date.now();
     const snoozeTime = getSnoozeTargetTime(al, nowMs);
+    recordAppActivity(userSettings.appLanguage === 'hi' ? 'अलार्म स्नूज़ किया गया' : 'Alarm snoozed', `${al.label || 'Alarm'} · ${new Date(snoozeTime).toLocaleString()}`);
     al.ringing = false;
     al.snoozedUntil = snoozeTime;
     al.snoozedAt = nowMs;
@@ -4508,6 +4732,8 @@ function initVoiceClockApp() {
       return;
     }
 
+    recordAppActivity(userSettings.appLanguage === 'hi' ? 'अलार्म बंद किया गया' : 'Alarm dismissed', al.label || 'Alarm');
+
     stopAlarmAudio(alarmId);
     if (window.AndroidVoice && window.AndroidVoice.stopAlarmService) {
       window.AndroidVoice.stopAlarmService();
@@ -4519,6 +4745,7 @@ function initVoiceClockApp() {
 
     al.ringing = false;
     al.snoozedUntil = null;
+    al.currentScheduledTime = null;
 
     const hasDays = al.repeatDays && al.repeatDays.length > 0;
     const hasInterval = al.repeat && al.repeat !== 'once' && al.repeat !== 'days';
@@ -4617,6 +4844,9 @@ function initVoiceClockApp() {
 
   // In-app check interval for alarms
   setInterval(() => {
+    // Android's AlarmManager and AlarmService own native scheduling. Letting the
+    // WebView fire the same item can overwrite the active alarm and its message.
+    if (window.AndroidVoice) return;
     const effectiveNow = getEffectiveNow();
     const now = effectiveNow.getTime();
     const currentDay = effectiveNow.getDay();
@@ -4658,6 +4888,7 @@ function initVoiceClockApp() {
     if (!id) return;
     stopTaskAudio(id);
     const t = tasks.find(x => x.id === id);
+    if (t) recordAppActivity(userSettings.appLanguage === 'hi' ? 'कार्य हटाया गया' : 'Task deleted', t.title || 'Task');
     if (t && t.loopTimeout) {
       clearTimeout(t.loopTimeout);
       t.loopTimeout = null;
@@ -4774,6 +5005,7 @@ function initVoiceClockApp() {
       );
     }
     syncNativeRepeatDays(task);
+    recordAppActivity(isHi ? 'कार्य जोड़ा गया' : 'Task added', `${task.title} · ${formatAlarmTimeString(task.time)}`);
 
     // Reset inputs completely
     resetTaskForm();
@@ -4824,16 +5056,16 @@ function initVoiceClockApp() {
       }
 
       card.innerHTML = `
-        <div class="alarm-item-left" data-id="${t.id}" style="cursor:pointer;" title="${isHi ? 'कार्य संपादित करने के लिए क्लिक करें' : 'Click to edit task'}">
+        <div class="alarm-item-left" data-id="${escapeHtml(t.id)}" style="cursor:pointer;" title="${isHi ? 'कार्य संपादित करने के लिए क्लिक करें' : 'Click to edit task'}">
           <div class="alarm-item-time">${timeStr} ${snoozeBadge}</div>
-          <div class="alarm-item-sub">${subStr}</div>
+          <div class="alarm-item-sub">${escapeHtml(subStr)}</div>
         </div>
         <div class="alarm-item-right">
           <label class="switch-container">
-            <input type="checkbox" class="task-toggle-checkbox" data-id="${t.id}" ${t.enabled !== false ? 'checked' : ''}>
+            <input type="checkbox" class="task-toggle-checkbox" data-id="${escapeHtml(t.id)}" ${t.enabled !== false ? 'checked' : ''}>
             <span class="slider round"></span>
           </label>
-          <button class="alarm-delete-btn" data-id="${t.id}" aria-label="Delete">
+          <button class="alarm-delete-btn" data-id="${escapeHtml(t.id)}" aria-label="Delete">
             <svg viewBox="0 0 24 24" width="20" height="20">
               <path fill="currentColor" d="M6 19c0 1.1.9 2 2 2h8c1.1 0 2-.9 2-2V7H6v12zM19 4h-3.5l-1-1h-5l-1 1H5v2h14V4z"/>
             </svg>
@@ -4856,25 +5088,18 @@ function initVoiceClockApp() {
         const t = tasks.find(x => x.id === id);
         if (!t) return;
         t.enabled = e.target.checked;
+        recordAppActivity(t.enabled
+          ? (userSettings.appLanguage === 'hi' ? 'कार्य चालू किया गया' : 'Task enabled')
+          : (userSettings.appLanguage === 'hi' ? 'कार्य बंद किया गया' : 'Task disabled'), t.title || 'Task');
         if (!t.enabled) {
           stopTaskAudio(id);
           if (window.AndroidVoice && window.AndroidVoice.cancelAlarm) {
             window.AndroidVoice.cancelAlarm(id);
           }
         } else {
-          if (t.repeatDays && t.repeatDays.length > 0) {
-            const d = new Date(t.time);
-            const parts = getTimeZoneDateParts(d);
-            t.time = getNextOccurrenceForDays(parts.hour, parts.minute, t.repeatDays);
-          } else if (new Date(t.time).getTime() <= Date.now()) {
-            let next = new Date(t.time);
-            while (next.getTime() <= Date.now()) {
-              next.setDate(next.getDate() + 1);
-            }
-            t.time = next;
-          }
+          const nextAt = prepareScheduledItemAfterEnable(t, 'task');
           if (window.AndroidVoice && window.AndroidVoice.scheduleAlarm) {
-            window.AndroidVoice.scheduleAlarm(t.id, t.time.getTime(), t.title, 'task', t.title, t.voice || 'female_1', t.intervalMs || 0);
+            window.AndroidVoice.scheduleAlarm(t.id, nextAt, t.title, 'task', t.title, t.voice || 'female_1', t.intervalMs || 0);
           }
           syncNativeRepeatDays(t);
         }
@@ -5048,6 +5273,7 @@ function initVoiceClockApp() {
     $('taskListView')?.classList.remove('hidden');
     renderTasks();
     currentEditingTaskId = null;
+    recordAppActivity(isHi ? 'कार्य अपडेट किया गया' : 'Task updated', `${t.title} · ${formatAlarmTimeString(t.time)}`);
     showPopup(isHi ? 'कार्य अपडेट कर दिया गया' : 'Task updated');
   });
 
@@ -5069,6 +5295,10 @@ function initVoiceClockApp() {
     } else {
       if (new Date(t.time).getTime() > Date.now()) return;
     }
+    const pendingOccurrence = Number(t.snoozedUntil);
+    t.currentScheduledTime = pendingOccurrence > 0
+      ? pendingOccurrence
+      : (t.time instanceof Date ? t.time.getTime() : new Date(t.time).getTime());
     t.nextRepeatAt = getNextIntervalRepeatAt(t);
     t.ringing = true;
     t.snoozedUntil = null;
@@ -5176,6 +5406,7 @@ function initVoiceClockApp() {
     const snoozeMins = getSnoozeDurationMinutes(t);
     const nowMs = Date.now();
     const snoozeTime = getSnoozeTargetTime(t, nowMs);
+    recordAppActivity(userSettings.appLanguage === 'hi' ? 'कार्य स्नूज़ किया गया' : 'Task snoozed', `${t.title || 'Task'} · ${new Date(snoozeTime).toLocaleString()}`);
     t.ringing = false;
     t.snoozedUntil = snoozeTime;
     // t.time is preserved untouched so task cards keep their original set time!
@@ -5200,6 +5431,8 @@ function initVoiceClockApp() {
     const t = tasks.find(x => x.id === taskId);
     if (!t) return;
 
+    recordAppActivity(userSettings.appLanguage === 'hi' ? 'कार्य बंद किया गया' : 'Task dismissed', t.title || 'Task');
+
     stopTaskAudio(taskId);
     if (window.AndroidVoice && window.AndroidVoice.stopAlarmService) {
       window.AndroidVoice.stopAlarmService();
@@ -5211,6 +5444,7 @@ function initVoiceClockApp() {
 
     t.ringing = false;
     t.snoozedUntil = null;
+    t.currentScheduledTime = null;
 
     const hasDays = t.repeatDays && t.repeatDays.length > 0;
     const hasInterval = t.repeat && t.repeat !== 'once' && t.repeat !== 'days';
@@ -5307,6 +5541,8 @@ function initVoiceClockApp() {
 
   // In-app check interval for tasks
   setInterval(() => {
+    // Native triggers are serialized by AlarmService; avoid duplicate WebView starts.
+    if (window.AndroidVoice) return;
     const effectiveNow = getEffectiveNow();
     const now = effectiveNow.getTime();
     const currentDay = effectiveNow.getDay();
@@ -5458,23 +5694,61 @@ function initVoiceClockApp() {
     return { hour, minute, ampm };
   }
 
+  function parseRepeatDaysFromText(text) {
+    if (!text) return null;
+    const value = text.toLowerCase();
+    if (/\b(?:weekdays?|working days?)\b|सोम(?:वार)?\s*से\s*शुक्र(?:वार)?|कार्यदिवस/i.test(value)) {
+      return [1, 2, 3, 4, 5];
+    }
+    if (/\bweekends?\b|शनिवार\s*(?:और|तथा)\s*रविवार/i.test(value)) return [0, 6];
+    if (/\b(?:every day|daily|each day)\b|हर\s*दिन|रोज़|रोज/i.test(value)) return [0, 1, 2, 3, 4, 5, 6];
+
+    const dayRules = [
+      [0, /\b(?:sunday|sundays)\b|रविवार|इतवार|ravivar|itwar/i],
+      [1, /\b(?:monday|mondays)\b|सोमवार|somv(?:aar|ar)/i],
+      [2, /\b(?:tuesday|tuesdays)\b|मंगलवार|mangal[vw](?:aar|ar)/i],
+      [3, /\b(?:wednesday|wednesdays)\b|बुधवार|budh[vw](?:aar|ar)/i],
+      [4, /\b(?:thursday|thursdays)\b|गुरुवार|बृहस्पतिवार|guru[vw](?:aar|ar)/i],
+      [5, /\b(?:friday|fridays)\b|शुक्रवार|shukra[vw](?:aar|ar)/i],
+      [6, /\b(?:saturday|saturdays)\b|शनिवार|shani[vw](?:aar|ar)/i]
+    ];
+    const days = dayRules.filter(([, pattern]) => pattern.test(value)).map(([day]) => day);
+    return days.length ? days : null;
+  }
+
+  function normalizeVoiceHour(hour, ampm) {
+    let normalized = Number(hour);
+    if (ampm === 'pm' && normalized < 12) normalized += 12;
+    if (ampm === 'am' && normalized === 12) normalized = 0;
+    return normalized;
+  }
+
+  function cleanVoiceItemTitle(text, kind) {
+    let title = (text || '')
+      .replace(/^\s*(?:(?:hey|ok(?:ay)?|हे|ओके)\s*)?(?:clock|क्लॉक)[,\s:.-]*/i, '')
+      .replace(/\b(?:please|set|create|add|make|schedule|alarm|alarms|task|tasks|remind|reminder|reminders|every|each|daily|weekdays?|weekends?|on|at|in|for|me|to|the|an?|and|or|wake\s*me\s*up|ka|ki|ke)\b/gi, ' ')
+      .replace(/अलार्म|टास्क|रिमाइंडर|याद\s*दिलाओ|याद\s*दिलाना|याद\s*दिला|याद|लगाओ|लगा\s*दो|सेट\s*करो|बनाओ|बना\s*दो|हर\s*दिन|रोज़|रोज|सभी\s*दिन|कार्यदिवस|सप्ताहांत/gi, ' ')
+      .replace(/रविवार|इतवार|सोमवार|मंगलवार|बुधवार|गुरुवार|बृहस्पतिवार|शुक्रवार|शनिवार/gi, ' ')
+      .replace(/\b(?:sunday|monday|tuesday|wednesday|thursday|friday|saturday|sundays|mondays|tuesdays|wednesdays|thursdays|fridays|saturdays|weekdays|weekends|somvaar|somvar|mangal[vw]aar|mangal[vw]ar|budh[vw]aar|budh[vw]ar|guru[vw]aar|guru[vw]ar|shukra[vw]aar|shukra[vw]ar|shani[vw]aar|shani[vw]ar|ravi[vw]aar|ravi[vw]ar)\b/gi, ' ')
+      .replace(/[\d:.]+\s*(?:am|pm|बजे|baje)?/gi, ' ')
+      .replace(/\b(?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|ek|do|teen|char|paanch|panch|chhah|chhe|saat|aath|nau|das|gyarah|barah)\s*(?:am|pm|o'?clock|baje)\b/gi, ' ')
+      .replace(/(?:एक|दो|तीन|चार|पांच|पाँच|छह|छः|सात|आठ|नौ|दस|ग्यारह|बारह)\s*बजे/gi, ' ')
+      .replace(/\b(?:am|pm|o'clock|baje|subah|shaam|raat|dopahar|morning|evening|night|afternoon)\b/gi, ' ')
+      .replace(/\s+/g, ' ')
+      .replace(/^[\s,.-]+|[\s,.-]+$/g, '')
+      .trim();
+    if (kind === 'alarm') title = title.replace(/^(?:ka|ki|ke|का|की|के)\s+/i, '').trim();
+    return title;
+  }
+
   function parseCommand(rawCmd) {
     const isHiInput = isHindiInput(rawCmd);
     let cmd = normalizeText(rawCmd);
 
     // Strip common wake words and prefixes
     cmd = cmd
-      .replace(/^hey\s+vc(?:\s+clock)?[,\s]*/i, '')
-      .replace(/^vc(?:\s+clock)?[,\s]*/i, '')
-      .replace(/^voice\s+clock[,\s]*/i, '')
-      .replace(/^ok(?:ay)?\s+vc[,\s]*/i, '')
-      .replace(/^hi\s+vc[,\s]*/i, '')
-      .replace(/^hello\s+vc[,\s]*/i, '')
-      .replace(/^हे\s*वीसी[,\s]*/i, '')
-      .replace(/^नमस्ते\s*वीसी[,\s]*/i, '')
-      .replace(/^ओके\s*वीसी[,\s]*/i, '')
-      .replace(/^सुनो?\s*वीसी[,\s]*/i, '')
-      .replace(/^अरे\s*वीसी[,\s]*/i, '')
+      .replace(/^(?:hey|ok(?:ay)?)\s+clock[,\s]*/i, '')
+      .replace(/^(?:हे|ओके)\s*क्लॉक[,\s]*/i, '')
       .trim();
 
     // 1. Empty or greeting only
@@ -5491,6 +5765,7 @@ function initVoiceClockApp() {
 
     const timeInfo = parseTimeFromText(cmd);
     const durationMinutes = parseDurationMinutes(cmd);
+    const repeatDays = parseRepeatDaysFromText(cmd);
     const isAll = /\b(all|every|everything)\b|सारे|सब|सभी|प्रत्येक|saare|sab|sabhi/i.test(cmd);
     const isExplicitTask = /\b(task|tasks|reminder|reminders)\b|टास्क|रिमाइंडर/i.test(cmd);
     const isExplicitAlarm = /\b(alarm|alarms)\b|अलार्म/i.test(cmd);
@@ -5577,34 +5852,17 @@ function initVoiceClockApp() {
     // 6. Task / Reminder creation (Guarded: only when NOT delete, dismiss, or snooze)
     const isTask = /remind|task|reminder|याद|टास्क|रिमाइंडर|yaad|dawa|medicine|doodh|milk|dinner|lunch|meeting|padhai|study/i.test(cmd);
     if (isTask && timeInfo) {
-      let title = cmd
-        .replace(/remind\s+me\s+to/gi, '')
-        .replace(/remind\s+me\s+at\s+[\d:.]+\s*(?:am|pm)?\s*(?:to)?/gi, '')
-        .replace(/(?:add|create)\s+task/gi, '')
-        .replace(/मुझे/gi, '')
-        .replace(/याद\s*दिलाना|याद\s*दिलाओ|याद\s*दिला|याद|yaad\s*dilana|yaad\s*dila|yaad/gi, '')
-        .replace(/का\s*टास्क\s*बनाओ|टास्क\s*ऐड\s*करो|टास्क\s*बनाओ|टास्क|ka\s*task\s*banao|task\s*add\s*karo|task/gi, '')
-        .replace(/के\s*लिए|ke\s*liye|for/gi, '')
-        .replace(/[\d:.]+\s*(?:am|pm|बजे|baje)/gi, '')
-        .replace(/(?:subah|shaam|raat|dopahar|morning|evening|night|afternoon)/gi, '')
-        .trim();
+      let title = cleanVoiceItemTitle(cmd, 'task');
       if (!title) title = isHiInput ? 'रिमाइंडर' : 'Reminder';
-      return { type: 'task', title, hour: timeInfo.hour, minute: timeInfo.minute, ampm: timeInfo.ampm, isHindi: isHiInput };
+      return { type: 'task', title, hour: timeInfo.hour, minute: timeInfo.minute, ampm: timeInfo.ampm, repeatDays, isHindi: isHiInput };
     }
 
     // 7. Alarm creation (Guarded: only when NOT delete, dismiss, or snooze)
     const isAlarm = /alarm|अलार्म|wake\s*me\s*up|उठा\s*देना|जगा\s*देना|jaga\s*dena|utha\s*dena|lagao|laga\s*do|set\s*karo/i.test(cmd) || /बजे|baje|am|pm/i.test(cmd);
     if (timeInfo && isAlarm) {
-      let label = cmd
-        .replace(/set\s+alarm\s+for/gi, '')
-        .replace(/set\s+alarm\s+at/gi, '')
-        .replace(/का\s*अलार्म\s*लगाओ|अलार्म\s*लगाओ|अलार्म\s*सेट\s*करो|अलार्म\s*लगा\s*दो|अलार्म/gi, '')
-        .replace(/[\d:.]+\s*(?:am|pm|बजे|baje)/gi, '')
-        .replace(/के\s*लिए|for/gi, '')
-        .replace(/(?:subah|shaam|raat|dopahar|morning|evening|night|afternoon)/gi, '')
-        .trim();
+      let label = cleanVoiceItemTitle(cmd, 'alarm');
       if (!label) label = isHiInput ? 'अलार्म' : 'Alarm';
-      return { type: 'alarm', label, hour: timeInfo.hour, minute: timeInfo.minute, ampm: timeInfo.ampm, isHindi: isHiInput };
+      return { type: 'alarm', label, hour: timeInfo.hour, minute: timeInfo.minute, ampm: timeInfo.ampm, repeatDays, isHindi: isHiInput };
     }
 
     return { type: 'unknown', raw: cmd, isHindi: isHiInput };
@@ -5629,17 +5887,17 @@ function initVoiceClockApp() {
       if (labelSpan) labelSpan.textContent = isHi ? 'बोलना बंद करें' : 'Stop Voice';
       if (voiceBtn) voiceBtn.classList.add('active-listening');
       if (voiceStatus) {
-        voiceStatus.textContent = isHi 
-          ? 'वॉयस असिस्टेंट सक्रिय है (पृष्ठभूमि में भी सुन रहा है)... कुछ भी बोलें' 
-          : 'Voice Assistant Active (Listening in background)... Speak anytime';
+        voiceStatus.textContent = isHi
+          ? 'वॉयस असिस्टेंट सक्रिय है। “हे क्लॉक” या “ओके क्लॉक” कहें, फिर अपना निर्देश बोलें।'
+          : 'Voice Assistant active. Say “Hey Clock” or “Ok Clock”, then give your command.';
       }
     } else {
       if (labelSpan) labelSpan.textContent = isHi ? 'बोलना शुरू करें' : 'Start Voice';
       if (voiceBtn) voiceBtn.classList.remove('active-listening');
       if (voiceStatus) {
         voiceStatus.textContent = isHi 
-          ? 'सीधे "Hey VC..." बोलें या बोलना शुरू करें दबाएं' 
-          : 'Directly say "Hey VC..." or tap Start Voice';
+          ? 'सीधे "Hey Clock..." बोलें या बोलना शुरू करें दबाएं'
+          : 'Directly say "Hey Clock..." or tap Start Voice';
       }
     }
   }
@@ -6102,12 +6360,36 @@ function initVoiceClockApp() {
     // ==================== ALARM CREATION ====================
     if (parsed.type === 'alarm') {
       const effectiveNow = getEffectiveNow();
-      let target = new Date(effectiveNow);
-      let h = parsed.hour;
+      let h = normalizeVoiceHour(parsed.hour, parsed.ampm);
       const m = parsed.minute || 0;
 
-      if (parsed.ampm === 'pm' && h < 12) h += 12;
-      if (parsed.ampm === 'am' && h === 12) h = 0;
+      if (parsed.repeatDays && parsed.repeatDays.length) {
+        const target = getNextOccurrenceForDays(h, m, parsed.repeatDays);
+        const chosenVoice = $('alarmVoice')?.value || (isHi ? 'female_in' : 'female_1');
+        const al = {
+          id: 'AL' + Date.now(), time: target,
+          label: parsed.label || (isHi ? 'अलार्म' : 'Alarm'),
+          message: parsed.label || (isHi ? 'अलार्म' : 'Alarm'),
+          repeat: 'days', repeatDays: parsed.repeatDays,
+          baseH: h, baseM: m, mode: 'tts',
+          ttsText: parsed.label || (isHi ? 'अलार्म' : 'Alarm'),
+          voice: chosenVoice, enabled: true, ringing: false,
+          loopTimeout: null, audioObj: null
+        };
+        alarms.push(al);
+        recordAppActivity(isHi ? 'अलार्म आवाज़ से जोड़ा गया' : 'Alarm added by voice', `${al.label} · ${formatAlarmTimeString(al.time)}`);
+        saveAlarms(); renderAlarms();
+        if (window.AndroidVoice && window.AndroidVoice.scheduleAlarm) {
+          window.AndroidVoice.scheduleAlarm(al.id, al.time.getTime(), al.label, 'tts', al.ttsText, al.voice, 0);
+        }
+        syncNativeRepeatDays(al);
+        const responseTime = formatAlarmTimeString(al.time);
+        respond(isHi ? `अलार्म ${responseTime} बजे चुने गए दिनों पर सेट कर दिया गया है` : `Alarm set for ${responseTime} on the selected days`, 'created');
+        return;
+      }
+
+      let target = new Date(effectiveNow);
+
       target.setHours(h, m, 0, 0);
 
       // Smart upcoming detection if no AM/PM specified
@@ -6144,6 +6426,7 @@ function initVoiceClockApp() {
         audioObj: null
       };
       alarms.push(al);
+      recordAppActivity(isHi ? 'अलार्म आवाज़ से जोड़ा गया' : 'Alarm added by voice', `${al.label} · ${formatAlarmTimeString(al.time)}`);
       saveAlarms();
       renderAlarms();
       if (window.AndroidVoice && window.AndroidVoice.scheduleAlarm) {
@@ -6161,12 +6444,33 @@ function initVoiceClockApp() {
     // ==================== TASK CREATION ====================
     if (parsed.type === 'task') {
       const effectiveNow = getEffectiveNow();
-      let target = new Date(effectiveNow);
-      let h = parsed.hour;
+      let h = normalizeVoiceHour(parsed.hour, parsed.ampm);
       const m = parsed.minute || 0;
 
-      if (parsed.ampm === 'pm' && h < 12) h += 12;
-      if (parsed.ampm === 'am' && h === 12) h = 0;
+      if (parsed.repeatDays && parsed.repeatDays.length) {
+        const target = getNextOccurrenceForDays(h, m, parsed.repeatDays);
+        const chosenTaskVoice = $('taskVoice')?.value || (isHi ? 'female_in' : 'female_1');
+        const t = {
+          id: 'TSK' + Date.now(), title: parsed.title, time: target,
+          repeat: 'days', repeatDays: parsed.repeatDays,
+          baseH: h, baseM: m, intervalMs: null,
+          voice: chosenTaskVoice, enabled: true, ringing: false,
+          loopTimeout: null, audioObj: null
+        };
+        tasks.push(t);
+        recordAppActivity(isHi ? 'कार्य आवाज़ से जोड़ा गया' : 'Task added by voice', `${t.title} · ${formatAlarmTimeString(t.time)}`);
+        saveTasks(); renderTasks();
+        if (window.AndroidVoice && window.AndroidVoice.scheduleAlarm) {
+          window.AndroidVoice.scheduleAlarm(t.id, t.time.getTime(), t.title, 'task', t.title, t.voice, 0);
+        }
+        syncNativeRepeatDays(t);
+        const responseTime = formatAlarmTimeString(t.time);
+        respond(isHi ? `कार्य "${parsed.title}" ${responseTime} बजे चुने गए दिनों के लिए निर्धारित है` : `Task "${parsed.title}" set for ${responseTime} on the selected days`, 'created');
+        return;
+      }
+
+      let target = new Date(effectiveNow);
+
       target.setHours(h, m, 0, 0);
 
       if (parsed.ampm === null && h < 12) {
@@ -6200,6 +6504,7 @@ function initVoiceClockApp() {
         audioObj: null
       };
       tasks.push(t);
+      recordAppActivity(isHi ? 'कार्य आवाज़ से जोड़ा गया' : 'Task added by voice', `${t.title} · ${formatAlarmTimeString(t.time)}`);
       saveTasks();
       renderTasks();
       if (window.AndroidVoice && window.AndroidVoice.scheduleAlarm) {
@@ -6224,21 +6529,7 @@ function initVoiceClockApp() {
   // Hotword wakeup trigger from background service or native recognizer
   window.handleWakeWordTrigger = function(rawText) {
     if (!rawText || !rawText.trim()) return;
-    const isHi = isHindiInput(rawText);
-    showListeningUI();
-    try {
-      if (navigator.vibrate) navigator.vibrate([40, 60, 40]);
-    } catch {}
-
-    if (voiceLiveTranscript) voiceLiveTranscript.textContent = `"${rawText}"`;
-    if (voiceText) voiceText.textContent = isHi ? "वॉयस क्लॉक" : "Voice Clock";
-    if (voiceSub) voiceSub.textContent = isHi ? "निर्देश संसाधित हो रहा है..." : "Processing command...";
-
     handleCommand(rawText);
-
-    setTimeout(() => {
-      hideListeningUI();
-    }, 3200);
   };
 
   // Sync voice assistant language on changes
@@ -6276,7 +6567,12 @@ function initVoiceClockApp() {
   window.voiceState = function(state) {
     const isHi = userSettings.appLanguage === 'hi';
     if (voiceText) {
-      if (state === 'listening') voiceText.textContent = isHi ? 'सुन रहा हूँ... बोलिए' : 'Listening... Speak now';
+      if (state === 'wake') {
+        if (voiceStatus) voiceStatus.textContent = isHi
+          ? 'हाँ, बोलिए — “हे क्लॉक” या “ओके क्लॉक” कहकर अपना निर्देश दें।'
+          : 'Ready. Say “Hey Clock” or “Ok Clock”, followed by your request.';
+      }
+      else if (state === 'listening') voiceText.textContent = isHi ? 'सुन रहा हूँ... बोलिए' : 'Listening... Speak now';
       else if (state === 'processing') voiceText.textContent = isHi ? 'संसाधित हो रहा है...' : 'Processing...';
     }
   };
@@ -6566,6 +6862,39 @@ function initVoiceClockApp() {
       else if (currentActiveTaskId) targetId = currentActiveTaskId;
     }
 
+    if (action === 'silenced') {
+      // Native auto-silence already stopped the ring and advanced its schedule.
+      // Reflect that state without issuing a second dismiss or stopping another ring.
+      let saved = null;
+      try {
+        saved = JSON.parse(window.AndroidVoice?.getNativeAlarmsJson?.() || '[]')
+          .find(a => a.id === targetId);
+      } catch (e) {}
+      const alarm = alarms.find(a => a.id === targetId);
+      const task = tasks.find(t => t.id === targetId);
+      const item = alarm || task;
+      if (!item) return;
+      item.ringing = false;
+      item.snoozedUntil = null;
+      item.currentScheduledTime = null;
+      item.enabled = !!saved;
+      if (saved && Number(saved.triggerTime) > 0) item.time = new Date(Number(saved.triggerTime));
+      if (currentActiveAlarmId === targetId) {
+        currentActiveAlarmId = null;
+        alarmModal?.classList.remove('show');
+        clearInAppAutoSilence();
+      }
+      if (currentActiveTaskId === targetId) {
+        currentActiveTaskId = null;
+        taskModal?.classList.remove('show');
+        clearInAppAutoSilence();
+      }
+      if (alarm) { saveAlarms(); renderAlarms(); }
+      else { saveTasks(); renderTasks(); }
+      showPopup(userSettings.appLanguage === 'hi' ? 'समय सीमा के बाद आवाज़ बंद हुई' : 'Alarm stopped by auto-silence', 'snooze');
+      return;
+    }
+    if (action !== 'dismiss' && action !== 'snooze') return;
     if (action === 'snooze' && window.AndroidVoice && window.AndroidVoice.getNativeAlarmsJson) {
       // Native Snooze already stopped and scheduled the alarm. Replaying it here would
       // restart the countdown when the app opens, or silence an alarm that rang again.
@@ -6773,6 +7102,7 @@ function initVoiceClockApp() {
             } catch (e) {}
 
             nativeList.forEach(nat => {
+              if (typeof nat.id === 'string' && nat.id.startsWith('AL_OVERNIGHT_TEST_')) return;
               if (deletedIds.includes(nat.id)) {
                 // If it was deleted, purge it from native right away!
                 if (window.AndroidVoice && window.AndroidVoice.cancelAlarm) {
@@ -6979,32 +7309,27 @@ function initVoiceClockApp() {
   let otpTimerInterval = null;
   let familySyncEventSource = null;
   let familyPollingInterval = null;
+  let familyPollInFlight = false;
+  let familyOutbox = [];
+  try { familyOutbox = JSON.parse(localStorage.getItem('vc_family_outbox')) || []; } catch (_) { familyOutbox = []; }
+  let familyOutboxProcessing = false;
+  let familySyncListenersStarted = false;
 
   // Cryptographically Secure High-Entropy Unique VC ID Generator
   // 16 Crockford Base32 characters = 80 bits of pure CSPRNG entropy.
-  // Zero guessability, mathematical impossibility of derivation from samples.
   function generateCryptographicVcId() {
     const charset = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ"; // 32 unambiguous characters
     const bytes = new Uint8Array(16);
     if (window.crypto && window.crypto.getRandomValues) {
       window.crypto.getRandomValues(bytes);
     } else {
-      for (let i = 0; i < 16; i++) bytes[i] = Math.floor(Math.random() * 256);
+      throw new Error('Secure random number generation is unavailable.');
     }
     let chars = "";
     for (let i = 0; i < 16; i++) {
       chars += charset[bytes[i] % 32];
     }
     return `VC-${chars.substring(0, 4)}-${chars.substring(4, 8)}-${chars.substring(8, 12)}-${chars.substring(12, 16)}`;
-  }
-
-  function generate8DigitOtp() {
-    if (window.crypto && window.crypto.getRandomValues) {
-      const arr = new Uint32Array(1);
-      window.crypto.getRandomValues(arr);
-      return String(10000000 + (arr[0] % 90000000));
-    }
-    return String(Math.floor(10000000 + Math.random() * 90000000));
   }
 
   function saveVcAccount() {
@@ -7082,7 +7407,7 @@ function initVoiceClockApp() {
 
   function updateFamilySettingsBadge() {
     const isHi = userSettings.appLanguage === 'hi';
-    const badge = $('settingsFamilyBadge');
+    const badge = $('familyTabStatusBadge');
     if (!badge) return;
     if (vcAccount && vcAccount.verified) {
       badge.textContent = isHi ? 'सक्रिय' : 'Active';
@@ -7145,7 +7470,7 @@ function initVoiceClockApp() {
       }
       const timeFormatted = new Date(n.time).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) + ' • ' + new Date(n.time).toLocaleDateString([], { month: 'short', day: 'numeric' });
       return `
-        <div class="notification-card ${n.unread ? 'unread' : ''}" data-id="${n.id}">
+        <div class="notification-card ${n.unread ? 'unread' : ''}" data-id="${escapeHtml(n.id)}">
           <div class="notif-icon-circle ${iconClass}">${iconSvg}</div>
           <div class="notif-body">
             <div class="notif-title">${escapeHtml(n.title)}</div>
@@ -7214,7 +7539,7 @@ function initVoiceClockApp() {
       const senderTrusted = r.senderVcId && isVcIdTrusted(r.senderVcId);
 
       return `
-        <div class="reminder-card" id="receivedCard_${r.id}">
+        <div class="reminder-card" id="receivedCard_${escapeHtml(r.id)}">
           <div class="reminder-card-header">
             <div class="reminder-sender-meta">
               <span class="reminder-person-name" style="display:flex;align-items:center;gap:6px;">
@@ -7232,7 +7557,7 @@ function initVoiceClockApp() {
               <span class="reminder-detail-tag">🔁 ${daysStr}</span>
               ${isAutoAccepted ? `<span class="reminder-detail-tag" style="color:#10b981;">🛡️ ${isHi ? 'विश्वसनीय संपर्क से स्वतः जुड़ा' : 'Auto-added from Trusted VC ID'}</span>` : ''}
               ${(!senderTrusted && r.senderVcId) ? `
-                <button type="button" class="btn-trust-inline" onclick="window.quickTrustSender('${escapeHtml(r.senderVcId)}', '${escapeHtml(r.senderName || '')}')">
+                <button type="button" class="btn-trust-inline" data-sender-id="${escapeHtml(r.senderVcId)}" data-sender-name="${escapeHtml(r.senderName || '')}">
                   🛡️ ${isHi ? '+ विश्वसनीय बनाएं' : '+ Trust Contact'}
                 </button>
               ` : ''}
@@ -7240,11 +7565,11 @@ function initVoiceClockApp() {
           </div>
           ${isPending ? `
             <div class="reminder-actions-row">
-              <button type="button" class="reminder-action-btn accept-btn" onclick="window.handleRemoteReminderAction('${r.id}', 'accept')">
+              <button type="button" class="reminder-action-btn accept-btn" data-reminder-id="${escapeHtml(r.id)}">
                 <svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor"><path d="M9 16.2L4.8 12l-1.4 1.4L9 19 21 7l-1.4-1.4L9 16.2z"/></svg>
                 <span>${isHi ? 'स्वीकार करें' : 'Accept'}</span>
               </button>
-              <button type="button" class="reminder-action-btn reject-btn" onclick="window.handleRemoteReminderAction('${r.id}', 'reject')">
+              <button type="button" class="reminder-action-btn reject-btn" data-reminder-id="${escapeHtml(r.id)}">
                 <svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor"><path d="M19 6.41L17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>
                 <span>${isHi ? 'अस्वीकार करें' : 'Decline'}</span>
               </button>
@@ -7253,7 +7578,15 @@ function initVoiceClockApp() {
         </div>
       `;
     }).join('');
+    container.querySelectorAll('.btn-trust-inline').forEach(button => {
+      button.addEventListener('click', () => window.quickTrustSender(button.dataset.senderId, button.dataset.senderName));
+    });
+    container.querySelectorAll('.accept-btn, .reject-btn').forEach(button => {
+      button.addEventListener('click', () => window.handleRemoteReminderAction(
+        button.dataset.reminderId, button.classList.contains('accept-btn') ? 'accept' : 'reject'));
+    });
   }
+
 
   function renderTrustedVcList() {
     const container = $('trustedVcListContainer');
@@ -7269,8 +7602,8 @@ function initVoiceClockApp() {
           </div>
           <p style="font-size:12px;color:var(--muted);max-width:320px;margin:0 auto;line-height:1.5;">
             ${isHi 
-              ? 'ऊपर अपने प्रियजनों या विश्वसनीय संपर्कों की VC ID जोड़ें। उनके द्वारा भेजा गया कोई भी रिमाइंडर बिना अनुमति पूछे सीधे आपके टास्क में अपने आप जुड़ जाएगा।' 
-              : 'Add VC IDs of your loved ones or trusted contacts above. Reminders sent by them will bypass manual confirmation and be automatically scheduled in your Tasks.'}
+              ? 'संदर्भ के लिए संपर्कों की VC ID जोड़ें। हर रिमाइंडर की समीक्षा करके उसे स्वीकार करें।'
+              : 'Add VC IDs of your loved ones or trusted contacts above. Their VC IDs are shown for reference. Review and accept each reminder before it is scheduled.'}
           </p>
         </div>
       `;
@@ -7281,7 +7614,7 @@ function initVoiceClockApp() {
       const addedDate = new Date(item.addedAt || Date.now()).toLocaleDateString([], { month: 'short', day: 'numeric', year: 'numeric' });
       const displayName = item.name ? item.name : (isHi ? 'विश्वसनीय संपर्क' : 'Trusted Contact');
       return `
-        <div class="reminder-card trusted-vc-card" id="trustedCard_${item.id}">
+        <div class="reminder-card trusted-vc-card" id="trustedCard_${escapeHtml(item.id)}">
           <div class="reminder-card-header">
             <div class="reminder-sender-meta">
               <span class="reminder-person-name" style="display:flex;align-items:center;gap:6px;">
@@ -7292,21 +7625,21 @@ function initVoiceClockApp() {
             </div>
             <span class="reminder-status-badge status-accepted" style="display:flex;align-items:center;gap:4px;">
               <span>✓</span>
-              <span>${isHi ? 'स्वतः स्वीकार' : 'Auto-Accept'}</span>
+              <span>${isHi ? 'सहेजा गया' : 'Saved'}</span>
             </span>
           </div>
           <div class="reminder-card-body" style="margin-bottom:6px;">
             <div class="reminder-card-details">
               <span class="reminder-detail-tag">📅 ${isHi ? 'जोड़ा गया: ' : 'Added: '} ${addedDate}</span>
-              <span class="reminder-detail-tag" style="color:#10b981;">⚡ ${isHi ? 'बिना पूछे टास्क में जुड़ेगा' : 'Auto-adds to Tasks'}</span>
+              <span class="reminder-detail-tag">${isHi ? 'स्वीकृति आवश्यक' : 'Approval required'}</span>
             </div>
           </div>
           <div class="reminder-actions-row" style="margin-top:6px;padding-top:8px;">
-            <button type="button" class="btn-copy-trusted-id reminder-action-btn" style="background:var(--item-bg);color:var(--text);border:1px solid var(--card-border);" data-id="${item.vcId}">
+            <button type="button" class="btn-copy-trusted-id reminder-action-btn" style="background:var(--item-bg);color:var(--text);border:1px solid var(--card-border);" data-id="${escapeHtml(item.vcId)}">
               <svg viewBox="0 0 24 24" width="14" height="14" fill="currentColor"><path d="M16 1H4c-1.1 0-2 .9-2 2v14h2V3h12V1zm3 4H8c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h11c1.1 0 2-.9 2-2V7c0-1.1-.9-2-2-2zm0 16H8V7h11v14z"/></svg>
               <span>${isHi ? 'ID कॉपी करें' : 'Copy ID'}</span>
             </button>
-            <button type="button" class="btn-remove-trusted reminder-action-btn reject-btn" data-tid="${item.id}" data-name="${escapeHtml(displayName)}">
+            <button type="button" class="btn-remove-trusted reminder-action-btn reject-btn" data-tid="${escapeHtml(item.id)}" data-name="${escapeHtml(displayName)}">
               <svg viewBox="0 0 24 24" width="14" height="14" fill="currentColor"><path d="M6 19c0 1.1.9 2 2 2h8c1.1 0 2-.9 2-2V7H6v12zM19 4h-3.5l-1-1h-5l-1 1H5v2h14V4z"/></svg>
               <span>${isHi ? 'हटाएं' : 'Remove'}</span>
             </button>
@@ -7328,10 +7661,14 @@ function initVoiceClockApp() {
     });
 
     container.querySelectorAll('.btn-remove-trusted').forEach(btn => {
-      btn.addEventListener('click', () => {
+      btn.addEventListener('click', async () => {
         const tid = btn.dataset.tid;
         const name = btn.dataset.name;
-        if (confirm(isHi ? `क्या आप "${name}" को विश्वसनीय संपर्क से हटाना चाहते हैं?` : `Remove "${name}" from Trusted Contacts?`)) {
+        if (await showAppConfirm(isHi ? `क्या आप "${name}" को विश्वसनीय संपर्क से हटाना चाहते हैं?` : `Remove "${name}" from Trusted Contacts?`, {
+          title: isHi ? 'विश्वसनीय संपर्क हटाएं?' : 'Remove trusted contact?',
+          confirmLabel: isHi ? 'हटाएं' : 'Remove',
+          danger: true
+        })) {
           trustedVcIds = trustedVcIds.filter(t => t.id !== tid);
           saveTrustedVcIds();
           showPopup(isHi ? 'विश्वसनीय संपर्क हटा दिया गया' : 'Trusted contact removed');
@@ -7359,8 +7696,8 @@ function initVoiceClockApp() {
     saveTrustedVcIds();
     renderReceivedReminders();
     showPopup(isHi 
-      ? `✓ "${newTrusted.name}" अब विश्वसनीय संपर्क है। भविष्य के रिमाइंडर अपने आप टास्क में जुड़ेंगे!` 
-      : `✓ "${newTrusted.name}" is now trusted. Future reminders will be auto-accepted!`);
+      ? `✓ "${newTrusted.name}" सहेजा गया। रिमाइंडर के लिए आपकी स्वीकृति आवश्यक है।`
+      : `✓ "${newTrusted.name}" was saved. Incoming reminders still require your approval.`);
   };
 
   function renderRecentVcIds() {
@@ -7394,6 +7731,7 @@ function initVoiceClockApp() {
 
     if (action === 'accept') {
       reminder.status = 'accepted';
+      recordAppActivity(isHi ? 'रिमाइंडर स्वीकार किया गया' : 'Reminder accepted', reminder.title);
       reminder.respondedAt = Date.now();
 
       // Convert to native Task in receiver's normal Tasks tab history!
@@ -7429,6 +7767,7 @@ function initVoiceClockApp() {
       };
       tasks.push(newTask);
       saveTasks();
+      recordAppActivity(isHi ? 'स्वीकृत रिमाइंडर से कार्य जोड़ा गया' : 'Task added from accepted reminder', newTask.title);
 
       if (window.AndroidVoice && window.AndroidVoice.scheduleAlarm) {
         window.AndroidVoice.scheduleAlarm(
@@ -7466,6 +7805,7 @@ function initVoiceClockApp() {
       showPopup(isHi ? '✓ रिमाइंडर स्वीकार किया गया और टास्क में जोड़ा गया!' : '✓ Reminder accepted & scheduled in Tasks!');
     } else {
       reminder.status = 'rejected';
+      recordAppActivity(isHi ? 'रिमाइंडर अस्वीकार किया गया' : 'Reminder rejected', reminder.title);
       reminder.respondedAt = Date.now();
 
       // Send rejection response back to sender
@@ -7509,17 +7849,75 @@ function initVoiceClockApp() {
       title: reminder.title,
       respondedAt: Date.now()
     };
-    try {
-      fetch('https://ntfy.sh/vc_user_' + cleanSender, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload)
-      }).catch(e => console.log('Error posting reminder response:', e));
-    } catch (e) {}
+    queueFamilyPubSubMessage(cleanSender, payload);
 
     // Local loopback for single-device test
     localStorage.setItem('vc_local_bus', JSON.stringify({ to: reminder.senderVcId, payload, ts: Date.now() }));
     window.dispatchEvent(new CustomEvent('vc_local_sync', { detail: { to: reminder.senderVcId, payload } }));
+  }
+
+  async function postFamilyPubSubMessage(cleanTarget, payload) {
+    let lastError;
+    for (let attempt = 0; attempt < 3; attempt++) {
+      try {
+        const endpoint = getEmailServiceEndpoint();
+        if (!endpoint) throw new Error('Reminder relay is not configured');
+        const response = await fetch(endpoint + '/family/publish', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ targetVcId: cleanTarget, payload })
+        });
+        if (response.ok) return response;
+        lastError = new Error('Reminder service returned HTTP ' + response.status);
+      } catch (error) {
+        lastError = error;
+      }
+      if (attempt < 2) {
+        await new Promise(resolve => setTimeout(resolve, 400 * (attempt + 1)));
+      }
+    }
+    throw lastError || new Error('Reminder delivery failed');
+  }
+
+  function saveFamilyOutbox() {
+    try { localStorage.setItem('vc_family_outbox', JSON.stringify(familyOutbox)); } catch (e) {
+      console.log('Could not save reminder delivery queue:', e);
+    }
+  }
+
+  function queueFamilyPubSubMessage(cleanTarget, payload) {
+    const key = [payload.type, payload.reminderId, payload.status || ''].join('_');
+    if (!familyOutbox.some(item => item.key === key)) {
+      familyOutbox.push({ key, target: cleanTarget, payload, attempts: 0, nextAttemptAt: 0 });
+      saveFamilyOutbox();
+    }
+    processFamilyOutbox();
+  }
+
+  async function processFamilyOutbox() {
+    if (familyOutboxProcessing || familyOutbox.length === 0) return;
+    familyOutboxProcessing = true;
+    try {
+      for (const item of familyOutbox.slice()) {
+        if (item.nextAttemptAt > Date.now()) continue;
+        try {
+          await postFamilyPubSubMessage(item.target, item.payload);
+          familyOutbox = familyOutbox.filter(queued => queued.key !== item.key);
+          saveFamilyOutbox();
+          if (item.payload.type === 'reminder_request') {
+            recordAppActivity(userSettings.appLanguage === 'hi' ? 'रिमाइंडर भेजा गया' : 'Reminder sent', item.payload.title || item.payload.reminderId);
+            showPopup(userSettings.appLanguage === 'hi' ? '✓ रिमाइंडर भेज दिया गया!' : '✓ Reminder sent successfully!');
+          }
+        } catch (error) {
+          item.attempts = (item.attempts || 0) + 1;
+          item.nextAttemptAt = Date.now() + Math.min(300000, 5000 * (2 ** Math.min(item.attempts - 1, 6)));
+          saveFamilyOutbox();
+          console.log('Reminder delivery queued for retry:', error);
+        }
+      }
+    } finally {
+      familyOutboxProcessing = false;
+    }
   }
 
   function sendFamilyReminder() {
@@ -7613,20 +8011,11 @@ function initVoiceClockApp() {
       createdAt: Date.now()
     };
 
-    try {
-      fetch('https://ntfy.sh/vc_user_' + cleanTarget, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload)
-      }).then(() => {
-        showPopup(isHi ? '✓ रिमाइंडर सफलतापूर्वक भेजा गया!' : '✓ Reminder sent successfully!');
-      }).catch(e => {
-        console.log('Error posting reminder:', e);
-        showPopup(isHi ? '✓ रिमाइंडर कतारबद्ध हुआ' : '✓ Reminder queued');
-      });
-    } catch (e) {
-      showPopup(isHi ? '✓ रिमाइंडर कतारबद्ध हुआ' : '✓ Reminder queued');
-    }
+    queueFamilyPubSubMessage(cleanTarget, payload);
+    recordAppActivity(isHi ? 'रिमाइंडर भेजने के लिए कतार में जोड़ा गया' : 'Reminder queued to send', `${title} · ${targetVcId}`);
+    showPopup(isHi
+      ? 'रिमाइंडर भेजने के लिए सहेजा गया है। कनेक्शन वापस आते ही भेजने का प्रयास होगा।'
+      : 'Reminder saved for delivery. It will retry automatically if the connection is unavailable.');
 
     // Local loopback for single-device test
     localStorage.setItem('vc_local_bus', JSON.stringify({ to: targetVcId, payload, ts: Date.now() }));
@@ -7646,7 +8035,23 @@ function initVoiceClockApp() {
   }
 
   function handleIncomingPubSubMessage(msg) {
-    if (!msg || !msg.type) return;
+    if (!msg || typeof msg !== 'object' || !msg.type) return;
+    if (msg.type === 'reminder_request') {
+      if (typeof msg.reminderId !== 'string' || !/^REM[0-9]{1,20}$/.test(msg.reminderId)
+          || typeof msg.title !== 'string' || !msg.title.trim() || msg.title.length > 250
+          || typeof msg.timeIso !== 'string' || !Number.isFinite(Date.parse(msg.timeIso))
+          || (msg.senderName != null && (typeof msg.senderName !== 'string' || msg.senderName.length > 80))
+          || (msg.senderVcId != null && (typeof msg.senderVcId !== 'string' || msg.senderVcId.length > 64))
+          || (msg.repeatDays != null && (!Array.isArray(msg.repeatDays) || msg.repeatDays.length > 7
+            || !msg.repeatDays.every(day => Number.isInteger(day) && day >= 0 && day <= 6)))
+          || (msg.repeat != null && !['once', 'days', '1 min', '5 min', '10 min', '1 hr', '5 hr', 'custom'].includes(msg.repeat))
+          || (msg.voice != null && (typeof msg.voice !== 'string' || msg.voice.length > 40))
+          || (msg.intervalMs != null && (!Number.isFinite(msg.intervalMs) || msg.intervalMs < 0))) return;
+    } else if (msg.type === 'reminder_response') {
+      if (typeof msg.reminderId !== 'string' || !/^REM[0-9]{1,20}$/.test(msg.reminderId)
+          || !['accepted', 'rejected'].includes(msg.status)
+          || (msg.responderName != null && (typeof msg.responderName !== 'string' || msg.responderName.length > 80))) return;
+    } else return;
     const isHi = userSettings.appLanguage === 'hi';
 
     if (msg.type === 'reminder_request') {
@@ -7668,103 +8073,10 @@ function initVoiceClockApp() {
       };
       receivedReminders.push(receivedItem);
       saveReceivedReminders();
+      recordAppActivity(isHi ? 'रिमाइंडर प्राप्त हुआ' : 'Reminder received', `${receivedItem.title} · ${receivedItem.senderName}`);
 
-      // Check if sender is in Trusted VC IDs list
-      if (isVcIdTrusted(receivedItem.senderVcId)) {
-        // AUTOMATIC ACCEPTANCE FOR TRUSTED CONTACT!
-        // No manual confirmation required: directly accepted and added to tasks history!
-        receivedItem.status = 'accepted';
-        receivedItem.autoAccepted = true;
-        receivedItem.respondedAt = Date.now();
-        saveReceivedReminders();
-
-        // Convert to native Task in receiver's normal Tasks tab
-        let taskDt = new Date(receivedItem.timeIso);
-        const now = new Date();
-        const baseH = taskDt.getHours();
-        const baseM = taskDt.getMinutes();
-        const selectedDays = receivedItem.repeatDays || [];
-        if (selectedDays.length > 0) {
-          const nextOccur = getNextOccurrenceForDays(baseH, baseM, selectedDays);
-          if (nextOccur) taskDt = nextOccur;
-        } else if (taskDt <= now) {
-          taskDt.setDate(taskDt.getDate() + 1);
-        }
-
-        const taskRepeat = receivedItem.repeat || (selectedDays.length > 0 ? 'days' : 'once');
-        const taskIntervalMs = receivedItem.intervalMs || null;
-        const newTask = {
-          id: 'TSK' + Date.now(),
-          title: receivedItem.title + (receivedItem.senderName ? ` (${receivedItem.senderName})` : ''),
-          time: taskDt,
-          baseH: baseH,
-          baseM: baseM,
-          repeat: taskRepeat,
-          repeatDays: selectedDays,
-          intervalMs: taskIntervalMs,
-          voice: receivedItem.voice || 'female_1',
-          enabled: true,
-          ringing: false,
-          snoozedUntil: null,
-          loopTimeout: null,
-          audioObj: null
-        };
-        tasks.push(newTask);
-        saveTasks();
-
-        if (window.AndroidVoice && window.AndroidVoice.scheduleAlarm) {
-          window.AndroidVoice.scheduleAlarm(
-            newTask.id,
-            newTask.time.getTime(),
-            newTask.title,
-            'task',
-            newTask.title,
-            newTask.voice,
-            newTask.intervalMs || 0
-          );
-        }
-        syncNativeRepeatDays(newTask);
-        renderTasks();
-
-        addLog(isHi 
-          ? `विश्वसनीय संपर्क (${receivedItem.senderName}): रिमाइंडर कार्य "${newTask.title}" में स्वतः जुड़ा` 
-          : `Trusted contact (${receivedItem.senderName}): reminder auto-added to task "${newTask.title}"`);
-
-        // Notify sender via pub/sub that reminder was accepted!
-        sendPubSubResponse(receivedItem, 'accepted');
-
-        // Add to notifications history
-        notificationsList.unshift({
-          id: 'NOTIF' + Date.now(),
-          type: 'reminder_auto_accepted',
-          title: isHi ? `🛡️ ${receivedItem.senderName} (विश्वसनीय) से नया कार्य` : `🛡️ Task Auto-Added from ${receivedItem.senderName}`,
-          message: isHi 
-            ? `"${receivedItem.title}" आपके विश्वसनीय VC ID संपर्क से प्राप्त हुआ और सीधे आपके टास्क में जोड़ दिया गया।`
-            : `"${receivedItem.title}" from trusted contact ${receivedItem.senderName} was automatically accepted and scheduled in your Tasks.`,
-          time: Date.now(),
-          unread: true,
-          reminderId: receivedItem.id
-        });
-        saveNotifications();
-
-        // Phone status bar notification informing user
-        if (window.AndroidVoice && window.AndroidVoice.postStatusNotification) {
-          window.AndroidVoice.postStatusNotification(
-            isHi ? `🛡️ विश्वसनीय रिमाइंडर स्वतः टास्क में जुड़ा` : `🛡️ Trusted Reminder Auto-Added to Tasks`,
-            `"${receivedItem.title}" (${receivedItem.senderName})`
-          );
-        }
-
-        showPopup(isHi 
-          ? `🛡️ विश्वसनीय संपर्क (${receivedItem.senderName}): रिमाइंडर स्वतः टास्क में जोड़ा गया!`
-          : `🛡️ Trusted contact (${receivedItem.senderName}): Reminder auto-added to Tasks!`);
-
-        renderReceivedReminders();
-        renderNotifications();
-        updateReminderBadges();
-        return;
-      }
-
+      // Public topics cannot authenticate a sender. Every incoming reminder
+      // requires the recipient's explicit approval before scheduling.
       // Add to notifications history
       notificationsList.unshift({
         id: 'NOTIF' + Date.now(),
@@ -7801,9 +8113,14 @@ function initVoiceClockApp() {
     else if (msg.type === 'reminder_response') {
       const sentItem = sentReminders.find(r => r.id === msg.reminderId);
       if (sentItem) {
+        if (sentItem.status === msg.status) return;
         sentItem.status = msg.status;
         sentItem.respondedAt = msg.respondedAt || Date.now();
         saveSentReminders();
+        recordAppActivity(msg.status === 'accepted'
+          ? (isHi ? 'आपका रिमाइंडर स्वीकार किया गया' : 'Sent reminder accepted')
+          : (isHi ? 'आपका रिमाइंडर अस्वीकार किया गया' : 'Sent reminder rejected'),
+        `${sentItem.title} · ${msg.responderName || 'Recipient'}`);
 
         const notifTitle = msg.status === 'accepted'
           ? (isHi ? `✓ ${msg.responderName || 'प्राप्तकर्ता'} ने स्वीकार किया` : `✓ ${msg.responderName || 'Recipient'} accepted`)
@@ -7838,74 +8155,69 @@ function initVoiceClockApp() {
   function startFamilyRealtimeSync() {
     if (!vcAccount || !vcAccount.verified || !vcAccount.vcId) return;
     const cleanId = vcAccount.vcId.replace(/[^a-zA-Z0-9]/g, '').toLowerCase();
+    const syncCursorKey = 'vc_family_last_sync_' + cleanId;
+    let lastFamilySync = Number(localStorage.getItem(syncCursorKey)) || Math.floor(Date.now() / 1000) - 86400;
+    const recordFamilySyncTime = data => {
+      const eventTime = Number(data && data.time);
+      if (Number.isFinite(eventTime) && eventTime > lastFamilySync) {
+        lastFamilySync = eventTime;
+        try { localStorage.setItem(syncCursorKey, String(lastFamilySync)); } catch (_) {}
+      }
+    };
 
     if (familySyncEventSource) {
       try { familySyncEventSource.close(); } catch {}
       familySyncEventSource = null;
     }
 
-    try {
-      familySyncEventSource = new EventSource('https://ntfy.sh/vc_user_' + cleanId + '/sse');
-      familySyncEventSource.onmessage = function(e) {
-        try {
-          const data = JSON.parse(e.data);
-          if (data && data.message) {
-            try {
-              const inner = JSON.parse(data.message);
-              handleIncomingPubSubMessage(inner);
-            } catch {
-              handleIncomingPubSubMessage(data);
-            }
-          } else {
-            handleIncomingPubSubMessage(data);
-          }
-        } catch (err) {}
-      };
-      familySyncEventSource.onerror = function() {};
-    } catch (e) {}
-
-    // Polling fallback every 5s
     if (familyPollingInterval) clearInterval(familyPollingInterval);
-    familyPollingInterval = setInterval(() => {
-      if (!vcAccount || !vcAccount.verified) return;
-      fetch('https://ntfy.sh/vc_user_' + cleanId + '/json?poll=1&since=5m')
-        .then(res => res.text())
-        .then(text => {
-          if (!text) return;
-          const lines = text.trim().split('\n');
-          lines.forEach(line => {
-            try {
-              const obj = JSON.parse(line);
-              if (obj && obj.message) {
-                try {
-                  const inner = JSON.parse(obj.message);
-                  handleIncomingPubSubMessage(inner);
-                } catch {
-                  handleIncomingPubSubMessage(obj);
-                }
-              }
-            } catch {}
-          });
-        })
-        .catch(() => {});
-    }, 5000);
+    const pollFamilyInbox = async () => {
+      if (!vcAccount || !vcAccount.verified || familyPollInFlight) return;
+      processFamilyOutbox();
+      familyPollInFlight = true;
+      try {
+        const endpoint = getEmailServiceEndpoint();
+        if (!endpoint) return;
+        const response = await fetch(endpoint + '/family/poll?vcId=' + encodeURIComponent(vcAccount.vcId)
+          + '&since=' + lastFamilySync, { cache: 'no-store' });
+        if (!response.ok) return;
+        const data = await response.json();
+        if (!Array.isArray(data.messages)) return;
+        data.messages.forEach(item => {
+          recordFamilySyncTime(item);
+          try {
+            const message = typeof item.message === 'string' ? JSON.parse(item.message) : item.message;
+            handleIncomingPubSubMessage(message);
+          } catch {}
+        });
+      } catch {} finally {
+        familyPollInFlight = false;
+      }
+    };
+    familyPollingInterval = setInterval(pollFamilyInbox, 5000);
+    pollFamilyInbox();
 
-    // Cross-account local sync listener
-    window.addEventListener('storage', (e) => {
-      if (e.key === 'vc_local_bus' && e.newValue) {
-        try {
-          const item = JSON.parse(e.newValue);
-          if (vcAccount && item.to === vcAccount.vcId) {
-            handleIncomingPubSubMessage(item.payload);
-          }
-        } catch {}
-      }
-    });
-    window.addEventListener('vc_local_sync', (e) => {
-      if (e.detail && vcAccount && e.detail.to === vcAccount.vcId) {
-        handleIncomingPubSubMessage(e.detail.payload);
-      }
-    });
+    if (!familySyncListenersStarted) {
+      familySyncListenersStarted = true;
+      window.addEventListener('online', processFamilyOutbox);
+      window.addEventListener('storage', (e) => {
+        if (e.key === 'vc_local_bus' && e.newValue) {
+          try {
+            const item = JSON.parse(e.newValue);
+            if (vcAccount && item.to === vcAccount.vcId) handleIncomingPubSubMessage(item.payload);
+          } catch {}
+        }
+        if (e.key === 'vc_family_outbox' && e.newValue) {
+          try { familyOutbox = JSON.parse(e.newValue) || []; } catch {}
+        }
+      });
+      window.addEventListener('vc_local_sync', (e) => {
+        if (e.detail && vcAccount && e.detail.to === vcAccount.vcId) {
+          handleIncomingPubSubMessage(e.detail.payload);
+        }
+      });
+    }
+    processFamilyOutbox();
   }
 
   function switchFamilySubview(subviewId) {
@@ -7988,7 +8300,7 @@ function initVoiceClockApp() {
   }
 
   // Event Listeners for Family & Notifications Views
-  $('settingRemindFamilyBtn')?.addEventListener('click', () => {
+  function openFamilyFeature() {
     loadVcAccount();
     if (vcAccount && vcAccount.verified) {
       populateAccountDisplay();
@@ -8006,30 +8318,43 @@ function initVoiceClockApp() {
       $('vcAccountCreateView')?.classList.remove('hidden');
       updateAuthVisibility();
     }
-  });
+  }
 
-  $('settingNotificationsBtn')?.addEventListener('click', () => {
-    // Mark notifications as read
+  $('openFamilyFeatureBtn')?.addEventListener('click', openFamilyFeature);
+
+  let notificationReturnFocus = null;
+
+  function openNotifications(event) {
+    const trigger = event?.currentTarget || document.activeElement;
+    notificationReturnFocus = trigger?.id === 'navNotificationsBtn' ? $('btnHubNotifications') : trigger;
     notificationsList.forEach(n => { n.unread = false; });
     saveNotifications();
     renderNotifications();
-    $('notificationsView')?.classList.remove('hidden');
-  });
+    const view = $('notificationsView');
+    view?.classList.remove('hidden');
+    const content = view?.querySelector('.settings-scroll-content');
+    if (content) content.scrollTop = 0;
+    $('closeNotificationsBtn')?.focus();
+  }
 
-  $('btnHubNotifications')?.addEventListener('click', () => {
-    notificationsList.forEach(n => { n.unread = false; });
-    saveNotifications();
-    renderNotifications();
-    $('notificationsView')?.classList.remove('hidden');
-  });
+  $('settingNotificationsBtn')?.addEventListener('click', openNotifications);
+  $('btnHubNotifications')?.addEventListener('click', openNotifications);
 
-  $('closeNotificationsBtn')?.addEventListener('click', () => {
+  function closeNotifications() {
     $('notificationsView')?.classList.add('hidden');
-  });
+    if (notificationReturnFocus?.isConnected) notificationReturnFocus.focus();
+    notificationReturnFocus = null;
+  }
 
-  $('clearAllNotifsBtn')?.addEventListener('click', () => {
+  $('closeNotificationsBtn')?.addEventListener('click', closeNotifications);
+
+  $('clearAllNotifsBtn')?.addEventListener('click', async () => {
     const isHi = userSettings.appLanguage === 'hi';
-    if (confirm(isHi ? 'क्या आप सभी सूचनाएं हटाना चाहते हैं?' : 'Clear all notifications?')) {
+    if (await showAppConfirm(isHi ? 'क्या आप सभी सूचनाएं हटाना चाहते हैं?' : 'Clear all notifications?', {
+      title: isHi ? 'सभी सूचनाएं हटाएं?' : 'Clear all notifications?',
+      confirmLabel: isHi ? 'सभी हटाएं' : 'Clear all',
+      danger: true
+    })) {
       notificationsList = [];
       saveNotifications();
       renderNotifications();
@@ -8069,13 +8394,10 @@ function initVoiceClockApp() {
   $('navReceivedRemindersBtn')?.addEventListener('click', () => switchFamilySubview('subviewReceivedReminders'));
   $('navTrustedVcBtn')?.addEventListener('click', () => switchFamilySubview('subviewTrustedVc'));
   $('navMyAccountBtn')?.addEventListener('click', () => switchFamilySubview('subviewMyAccount'));
-  $('navNotificationsBtn')?.addEventListener('click', () => {
+  $('navNotificationsBtn')?.addEventListener('click', (event) => {
     $('remindFamilySidebar')?.classList.add('hidden');
     $('familySidebarOverlay')?.classList.add('hidden');
-    notificationsList.forEach(n => { n.unread = false; });
-    saveNotifications();
-    renderNotifications();
-    $('notificationsView')?.classList.remove('hidden');
+    openNotifications(event);
   });
 
   // Trusted VC IDs Form Handlers
@@ -8131,300 +8453,35 @@ function initVoiceClockApp() {
     } catch (_) {}
   });
 
-  // -------------------- REAL EMAIL SERVICE (BREVO) & VERIFICATION --------------------
-  window._brevoCallbacks = window._brevoCallbacks || {};
-  window.onBrevoEmailResult = function(callbackId, success, resultMessage) {
-    if (window._brevoCallbacks && typeof window._brevoCallbacks[callbackId] === 'function') {
-      window._brevoCallbacks[callbackId](success, resultMessage);
-    }
-  };
-
-  function getEmailServiceConfig() {
-    let apiKey = localStorage.getItem('vc_brevo_api_key') || '';
-    let senderEmail = localStorage.getItem('vc_brevo_sender_email') || '';
-    let senderName = localStorage.getItem('vc_brevo_sender_name') || '';
-
-    if (!apiKey && window.AndroidVoice && window.AndroidVoice.getBrevoApiKeyNative) {
-      try {
-        apiKey = window.AndroidVoice.getBrevoApiKeyNative() || '';
-        if (apiKey) localStorage.setItem('vc_brevo_api_key', apiKey);
-      } catch (e) {}
-    }
-    if (!senderEmail && window.AndroidVoice && window.AndroidVoice.getBrevoSenderEmailNative) {
-      try {
-        senderEmail = window.AndroidVoice.getBrevoSenderEmailNative() || '';
-        if (senderEmail) localStorage.setItem('vc_brevo_sender_email', senderEmail);
-      } catch (e) {}
-    }
-    if (!senderName && window.AndroidVoice && window.AndroidVoice.getBrevoSenderNameNative) {
-      try {
-        senderName = window.AndroidVoice.getBrevoSenderNameNative() || '';
-        if (senderName) localStorage.setItem('vc_brevo_sender_name', senderName);
-      } catch (e) {}
-    }
-
-    return {
-      apiKey: apiKey || '',
-      senderEmail: senderEmail || 'myadminss.businessss@gmail.com',
-      senderName: senderName || 'SevasSetus'
-    };
+  // Email verification is handled by the owner-managed Cloudflare Worker.
+  // The Worker URL is public; Brevo credentials never enter this app bundle.
+  ['vc_brevo_api_key', 'vc_brevo_sender_email', 'vc_brevo_sender_name'].forEach(key => localStorage.removeItem(key));
+  function getEmailServiceEndpoint() {
+    return String(window.VOICE_CLOCK_EMAIL_API_URL || '').replace(/\/+$/, '');
   }
 
-  function saveEmailServiceConfig(apiKey, senderEmail, senderName) {
-    const finalKey = apiKey ? apiKey.trim() : '';
-    const finalEmail = senderEmail ? senderEmail.trim() : 'myadminss.businessss@gmail.com';
-    const finalName = senderName ? senderName.trim() : 'SevasSetus';
-
-    if (finalKey) localStorage.setItem('vc_brevo_api_key', finalKey);
-    else localStorage.removeItem('vc_brevo_api_key');
-
-    localStorage.setItem('vc_brevo_sender_email', finalEmail);
-    localStorage.setItem('vc_brevo_sender_name', finalName);
-
-    if (window.AndroidVoice && window.AndroidVoice.saveBrevoConfigNative) {
-      try {
-        window.AndroidVoice.saveBrevoConfigNative(finalKey, finalEmail, finalName);
-      } catch (e) {}
-    }
-
-    updateEmailConfigBadge();
-  }
-
-  function updateEmailConfigBadge() {
-    const config = getEmailServiceConfig();
-    const configBtn = $('settingEmailConfigBtn');
-    const openBtn = $('btnOpenEmailConfig');
-    const openBtnRow = openBtn ? openBtn.closest('.family-auth-toggle-row') : null;
-
-    if (config.apiKey && config.apiKey.trim()) {
-      // Configuration has been filled: remove from Settings and registration screen forever!
-      // This protects the API key and verified email so nobody else can see or modify it.
-      if (configBtn) configBtn.style.setProperty('display', 'none', 'important');
-      if (openBtnRow) openBtnRow.style.setProperty('display', 'none', 'important');
-      else if (openBtn) openBtn.style.setProperty('display', 'none', 'important');
-    } else {
-      // Unconfigured: show in Settings so the owner can fill it once
-      if (configBtn) configBtn.style.display = '';
-      if (openBtnRow) openBtnRow.style.display = '';
-      else if (openBtn) openBtn.style.display = '';
-
-      const badge = $('settingsEmailConfigBadge');
-      if (badge) {
-        const isHi = userSettings.appLanguage === 'hi';
-        badge.textContent = isHi ? 'सेटअप' : 'Setup';
-        badge.style.background = 'rgba(234, 179, 8, 0.2)';
-        badge.style.color = '#facc15';
-      }
-    }
-  }
-
-  function openEmailConfigModal() {
-    const config = getEmailServiceConfig();
-    const keyInput = $('brevoApiKeyInput');
-    const senderEmailInput = $('brevoSenderEmailInput');
-    const senderNameInput = $('brevoSenderNameInput');
-    const statusMsg = $('emailConfigStatusMsg');
-
-    if (keyInput) keyInput.value = config.apiKey;
-    if (senderEmailInput) senderEmailInput.value = config.senderEmail;
-    if (senderNameInput) senderNameInput.value = config.senderName;
-    if (statusMsg) {
-      statusMsg.classList.add('hidden');
-      statusMsg.textContent = '';
-      statusMsg.className = 'email-config-status-msg hidden';
-    }
-
-    $('emailConfigModal')?.classList.remove('hidden');
-  }
-
-  function closeEmailConfigModal() {
-    $('emailConfigModal')?.classList.add('hidden');
-  }
-
-  $('btnOpenEmailConfig')?.addEventListener('click', openEmailConfigModal);
-  $('settingEmailConfigBtn')?.addEventListener('click', openEmailConfigModal);
-  $('btnCloseEmailConfig')?.addEventListener('click', closeEmailConfigModal);
-  $('emailConfigModal')?.addEventListener('click', (e) => {
-    if (e.target === $('emailConfigModal')) closeEmailConfigModal();
-  });
-
-  // Secret admin unlock: tapping the creator's name "Ayush Kumar Singh" 5 times quickly
-  // Strictly attached to the owner's name, preventing any accidental activation from "About Voice Clock".
-  let ownerTapCount = 0;
-  let ownerTapTimer = null;
-
-  document.addEventListener('click', (e) => {
-    const ownerTarget = e.target.closest('.owner-secret-tap');
-    if (!ownerTarget) return;
-
-    ownerTapCount++;
-    if (ownerTapTimer) clearTimeout(ownerTapTimer);
-    ownerTapTimer = setTimeout(() => { ownerTapCount = 0; }, 2500);
-
-    if (ownerTapCount >= 5) {
-      ownerTapCount = 0;
-      if (ownerTapTimer) clearTimeout(ownerTapTimer);
-      if (window.AndroidInterface && typeof window.AndroidInterface.vibrate === 'function') {
-        try { window.AndroidInterface.vibrate(60); } catch (_) {}
-      }
-      openEmailConfigModal();
-    }
-  });
-
-  $('btnSaveEmailConfig')?.addEventListener('click', () => {
-    const isHi = userSettings.appLanguage === 'hi';
-    const apiKey = $('brevoApiKeyInput')?.value.trim();
-    const senderEmail = $('brevoSenderEmailInput')?.value.trim();
-    const senderName = $('brevoSenderNameInput')?.value.trim() || 'SevasSetus';
-    const statusMsg = $('emailConfigStatusMsg');
-
-    if (apiKey && !senderEmail) {
-      if (statusMsg) {
-        statusMsg.textContent = isHi ? 'कृपया Brevo में सत्यापित प्रेषक ईमेल भी दर्ज करें' : 'Please also enter your verified sender email in Brevo';
-        statusMsg.className = 'email-config-status-msg error';
-        statusMsg.classList.remove('hidden');
-      }
-      return;
-    }
-
-    saveEmailServiceConfig(apiKey, senderEmail, senderName);
-
-    if (statusMsg) {
-      statusMsg.textContent = isHi ? '✓ ईमेल सेटिंग्स सुरक्षित रूप से सहेजी गईं और सेटिंग्स से हटा दी गईं!' : '✓ Email settings saved permanently & locked from view!';
-      statusMsg.className = 'email-config-status-msg success';
-      statusMsg.classList.remove('hidden');
-    }
-
-    showPopup(isHi ? 'ईमेल सेटिंग्स सुरक्षित रूप से सहेजी गईं' : 'Email settings saved & locked');
-    setTimeout(() => {
-      closeEmailConfigModal();
-      updateEmailConfigBadge();
-    }, 700);
-  });
-
-  function sendOtpEmail(toEmail, toName, otpCode) {
-    return new Promise((resolve, reject) => {
-      const config = getEmailServiceConfig();
-      if (!config.apiKey || !config.apiKey.trim()) {
-        return reject(new Error('Brevo API key is not configured. Please tap "Email Service Settings" to add your API key.'));
-      }
-      if (!config.senderEmail || !config.senderEmail.trim()) {
-        return reject(new Error('Brevo Sender Email is not configured. Please enter the sender email verified in your Brevo account.'));
-      }
-
-      const senderEmail = config.senderEmail.trim();
-      const senderName = config.senderName ? config.senderName.trim() : 'Voice Clock';
-      const subject = `Your Voice Clock Verification Code: ${otpCode}`;
-
-      const safeName = (toName || 'User').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-      const htmlContent = `<!DOCTYPE html>
-<html>
-<head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Voice Clock Verification Code</title>
-</head>
-<body style="margin:0;padding:24px 12px;background-color:#0b0f19;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#e2e8f0;">
-  <div style="max-width:480px;margin:0 auto;background:#131d2e;border:1px solid #1e293b;border-radius:18px;overflow:hidden;box-shadow:0 10px 25px rgba(0,0,0,0.5);">
-    <div style="background:linear-gradient(135deg, #0284c7, #38bdf8);padding:24px;text-align:center;">
-      <div style="font-size:36px;margin-bottom:6px;">⏰</div>
-      <h1 style="margin:0;font-size:22px;color:#ffffff;font-weight:800;letter-spacing:0.5px;">Voice Clock</h1>
-      <p style="margin:4px 0 0;font-size:13px;color:rgba(255,255,255,0.85);">Account Verification Protocol</p>
-    </div>
-    <div style="padding:28px 24px;text-align:center;">
-      <h2 style="margin:0 0 12px;font-size:18px;color:#ffffff;font-weight:700;">Hello ${safeName},</h2>
-      <p style="margin:0 0 20px;font-size:14px;color:#94a3b8;line-height:1.6;">
-        Welcome to Voice Clock! To verify your email address (<strong>${toEmail}</strong>) and securely link your account, enter the 8-digit verification code below:
-      </p>
-      <div style="background:#070d19;border:2px solid #0284c7;border-radius:14px;padding:16px 20px;display:inline-block;margin:6px 0 22px;">
-        <span style="font-family:'Courier New',Courier,monospace;font-size:32px;font-weight:800;letter-spacing:8px;color:#38bdf8;">${otpCode}</span>
-      </div>
-      <p style="margin:0 0 16px;font-size:12px;color:#64748b;line-height:1.5;">
-        ⏱️ This verification code is valid for <strong>10 minutes</strong>.<br>
-        If you did not request this verification, you can safely ignore this email.
-      </p>
-      <div style="margin-top:24px;padding-top:16px;border-top:1px solid #1e293b;font-size:11px;color:#475569;line-height:1.4;">
-        Voice Clock • On-Device Voice &amp; Family Care Assistant<br>
-        Created by Ayush Kumar Singh (2026)
-      </div>
-    </div>
-  </div>
-</body>
-</html>`;
-
-      const callbackId = 'brevo_cb_' + Date.now() + '_' + Math.random().toString(36).substring(2, 7);
-
-      const timeoutId = setTimeout(() => {
-        delete window._brevoCallbacks[callbackId];
-        reject(new Error('Email request timed out. Please check your internet connection and try again.'));
-      }, 25000);
-
-      window._brevoCallbacks[callbackId] = (success, resultMsg) => {
-        clearTimeout(timeoutId);
-        delete window._brevoCallbacks[callbackId];
-        if (success) {
-          resolve(resultMsg);
-        } else {
-          let errText = resultMsg || 'Failed to send email.';
-          try {
-            const parsed = JSON.parse(resultMsg);
-            if (parsed.message) errText = parsed.message;
-          } catch (_) {}
-          reject(new Error(errText));
-        }
-      };
-
-      if (window.AndroidVoice && typeof window.AndroidVoice.sendBrevoEmail === 'function') {
-        window.AndroidVoice.sendBrevoEmail(
-          config.apiKey.trim(),
-          senderEmail,
-          senderName,
-          toEmail.trim(),
-          toName ? toName.trim() : '',
-          subject,
-          htmlContent,
-          callbackId
-        );
-      } else {
-        // Direct browser fallback fetch
-        fetch('https://api.brevo.com/v3/smtp/email', {
-          method: 'POST',
-          headers: {
-            'accept': 'application/json',
-            'api-key': config.apiKey.trim(),
-            'content-type': 'application/json'
-          },
-          body: JSON.stringify({
-            sender: { name: senderName, email: senderEmail },
-            to: [{ email: toEmail.trim(), name: toName ? toName.trim() : '' }],
-            subject: subject,
-            htmlContent: htmlContent
-          })
-        })
-        .then(async res => {
-          const text = await res.text();
-          if (res.ok) {
-            clearTimeout(timeoutId);
-            delete window._brevoCallbacks[callbackId];
-            resolve(text);
-          } else {
-            clearTimeout(timeoutId);
-            delete window._brevoCallbacks[callbackId];
-            let errorMsg = `HTTP ${res.status}: ${text}`;
-            try {
-              const errJson = JSON.parse(text);
-              if (errJson.message) errorMsg = errJson.message;
-            } catch (_) {}
-            reject(new Error(errorMsg));
-          }
-        })
-        .catch(err => {
-          clearTimeout(timeoutId);
-          delete window._brevoCallbacks[callbackId];
-          reject(err);
-        });
-      }
+  async function emailServiceRequest(path, payload) {
+    const endpoint = getEmailServiceEndpoint();
+    if (!endpoint) throw new Error('Email verification service has not been connected yet.');
+    const response = await fetch(endpoint + path, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(payload)
     });
+    let result = {};
+    try { result = await response.json(); } catch (_) {}
+    if (!response.ok || !result.success) {
+      throw new Error(result.error || ('Email service error (' + response.status + ').'));
+    }
+    return result;
+  }
+
+  function sendOtpEmail(toEmail, toName) {
+    return emailServiceRequest('/otp/send', { email: toEmail, name: toName });
+  }
+
+  function verifyOtpEmail(toEmail, otp) {
+    return emailServiceRequest('/otp/verify', { email: toEmail, otp });
   }
 
   // Account Creation & Verification
@@ -8443,34 +8500,24 @@ function initVoiceClockApp() {
       return;
     }
 
-    const emailConfig = getEmailServiceConfig();
-    if (!emailConfig.apiKey || !emailConfig.senderEmail) {
-      showPopup(isHi ? 'ईमेल सेवा अभी सेट नहीं है। कृपया व्यवस्थापक से संपर्क करें।' : 'Email service is not configured.', 'deleted');
-      return;
-    }
-
     const createBtn = $('btnCreateVcAccount');
     const createBtnText = $('btnCreateVcAccountText');
     const originalText = createBtnText ? createBtnText.textContent : 'Create Account & Send OTP';
 
     if (createBtn) createBtn.disabled = true;
     if (createBtnText) {
-      createBtnText.innerHTML = `<span class="spinner-inline"></span> ${isHi ? 'OTP भेजा जा रहा है...' : 'Sending real OTP...'}`;
+      createBtnText.innerHTML = `<span class="spinner-inline"></span> ${isHi ? 'आपकी ईमेल आईडी पर OTP भेजा जा रहा है...' : 'Sending OTP to your email ID...'}`;
     }
 
-    const uniqueId = generateCryptographicVcId();
-    const otp = generate8DigitOtp();
-
     try {
-      await sendOtpEmail(emailVal, nameVal, otp);
+      const uniqueId = generateCryptographicVcId();
+      await sendOtpEmail(emailVal, nameVal);
 
       pendingVcAccount = {
         name: nameVal,
         email: emailVal,
         vcId: uniqueId,
-        otp: otp,
-        createdAt: Date.now(),
-        expiresAt: Date.now() + 10 * 60 * 1000 // 10 minutes valid
+        createdAt: Date.now()
       };
 
       const emailDisp = $('vcOtpEmailDisplay');
@@ -8514,12 +8561,8 @@ function initVoiceClockApp() {
       resendBtnText.innerHTML = `<span class="spinner-inline"></span> ${isHi ? 'भेजा जा रहा है...' : 'Sending...'}`;
     }
 
-    const newOtp = generate8DigitOtp();
-
     try {
-      await sendOtpEmail(pendingVcAccount.email, pendingVcAccount.name, newOtp);
-      pendingVcAccount.otp = newOtp;
-      pendingVcAccount.expiresAt = Date.now() + 10 * 60 * 1000;
+      await sendOtpEmail(pendingVcAccount.email, pendingVcAccount.name);
       startOtpResendTimer();
       showPopup(isHi ? `✓ नया OTP कोड ${pendingVcAccount.email} पर भेजा गया!` : `✓ New OTP code sent to ${pendingVcAccount.email}!`);
     } catch (err) {
@@ -8531,7 +8574,7 @@ function initVoiceClockApp() {
     }
   });
 
-  $('btnVerifyVcOtp')?.addEventListener('click', () => {
+  $('btnVerifyVcOtp')?.addEventListener('click', async () => {
     const isHi = userSettings.appLanguage === 'hi';
     const enteredOtp = $('vcInputOtp')?.value.trim();
 
@@ -8545,15 +8588,16 @@ function initVoiceClockApp() {
       return;
     }
 
-    if (pendingVcAccount.expiresAt && Date.now() > pendingVcAccount.expiresAt) {
-      showPopup(isHi ? 'OTP की समय सीमा (10 मिनट) समाप्त हो चुकी है। कृपया "दोबारा OTP भेजें" पर टैप करें।' : 'The OTP has expired (10-minute limit). Please click "Resend OTP" to receive a new code.', 'deleted');
+    const verifyBtn = $('btnVerifyVcOtp');
+    if (verifyBtn) verifyBtn.disabled = true;
+    try {
+      await verifyOtpEmail(pendingVcAccount.email, enteredOtp);
+    } catch (err) {
+      showPopup(isHi ? `OTP सत्यापन विफल: ${err.message}` : `OTP verification failed: ${err.message}`, 'deleted');
+      if (verifyBtn) verifyBtn.disabled = false;
       return;
     }
-
-    if (enteredOtp !== pendingVcAccount.otp) {
-      showPopup(isHi ? 'अमान्य OTP कोड। कृपया अपने ईमेल में आया 8-अंकीय कोड ही दर्ज करें।' : 'Invalid OTP code. Please enter the exact 8-digit code received in your email.', 'deleted');
-      return;
-    }
+    if (verifyBtn) verifyBtn.disabled = false;
 
     // Activated!
     vcAccount = {
@@ -8689,9 +8733,13 @@ function initVoiceClockApp() {
     }
   });
 
-  $('btnLogoutAccount')?.addEventListener('click', () => {
+  $('btnLogoutAccount')?.addEventListener('click', async () => {
     const isHi = userSettings.appLanguage === 'hi';
-    if (confirm(isHi ? 'क्या आप खाता लॉग आउट करना चाहते हैं?' : 'Are you sure you want to log out of your account?')) {
+    if (await showAppConfirm(isHi ? 'क्या आप खाता लॉग आउट करना चाहते हैं?' : 'Are you sure you want to log out of your account?', {
+      title: isHi ? 'लॉग आउट करें?' : 'Log out?',
+      confirmLabel: isHi ? 'लॉग आउट' : 'Log out',
+      danger: true
+    })) {
       vcAccount = null;
       saveVcAccount();
       if (familySyncEventSource) {
@@ -8761,7 +8809,6 @@ function initVoiceClockApp() {
   // Initialize badges & realtime sync if user already logged in
   loadVcAccount();
   updateFamilySettingsBadge();
-  updateEmailConfigBadge();
   updateNotificationBadges();
   updateReminderBadges();
   renderRecentVcIds();

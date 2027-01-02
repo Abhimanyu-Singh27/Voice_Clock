@@ -47,8 +47,11 @@ public class AlarmSnoozeTest {
     }
 
     @After public void cleanup() {
+        String[] queuedIds = { ID + "-queue-first", ID + "-queue-second", ID + "-queue-third" };
+        for (String queuedId : queuedIds) AlarmTriggerQueue.remove(context, queuedId);
         onMain(() -> AlarmService.stopRinging(context));
         AlarmPreferences.cancelAllAlarmIntents(context, ID);
+        for (String queuedId : queuedIds) AlarmPreferences.cancelAllAlarmIntents(context, queuedId);
         NotificationManager notificationManager = (NotificationManager) context.getSystemService(Context.NOTIFICATION_SERVICE);
         notificationManager.cancel(AlarmNotificationHelper.NOTIFICATION_ID);
         notificationManager.cancel(1002);
@@ -118,8 +121,8 @@ public class AlarmSnoozeTest {
         awaitStopped();
         long screenDeadline = awaitSnoozeSchedule();
         assertOriginalTrigger(initialTime + clockOffset, "Alarm after second snooze");
-        assertTrue("Screen snooze must use the selected one-minute repeat interval",
-                screenDeadline <= System.currentTimeMillis() + 65000L);
+        assertEquals("Screen snooze must use the next boundary from the occurrence that just rang",
+                deadline + 60000L, screenDeadline);
         sleepDisplay();
         long secondSnoozedObserved = awaitRinging();
         logTiming("Repeating alarm screen snooze", screenDeadline, secondSnoozedObserved);
@@ -141,6 +144,25 @@ public class AlarmSnoozeTest {
         long next = AlarmPreferences.getNextSnoozeTime(context, ID, snoozedAt, 10);
 
         assertEquals("Scheduled mode should use the next original interval boundary", scheduled + 60_000L, next);
+    }
+
+    @Test public void scheduledModeUsesTheOccurrenceThatActuallyRang() {
+        long original = System.currentTimeMillis() - 120_000L;
+        long currentOccurrence = original + 80_000L;
+        long snoozedAt = currentOccurrence + 20_000L;
+        AlarmPreferences.saveAlarm(context, ID, original, "Current occurrence", "tts", "Wake up", "female_1", 60_000L);
+        AlarmPreferences.setAlarmSnoozeMode(context, ID, "scheduled");
+        AlarmPreferences.markAlarmTriggered(context, ID, currentOccurrence);
+
+        AlarmPreferences.SavedAlarm saved = AlarmPreferences.getAlarm(context, ID);
+        assertEquals("The original alarm time must remain available", original, saved.originalTriggerTime);
+        assertEquals("Recording a ring must preserve the stored original trigger",
+                original, saved.triggerTime);
+        assertEquals("The currently ringing occurrence must be the native snooze anchor",
+                currentOccurrence, saved.currentScheduledTime);
+        assertEquals("Scheduled mode must use the next boundary from the occurrence that rang",
+                currentOccurrence + 60_000L,
+                AlarmPreferences.getNextSnoozeTime(context, ID, snoozedAt, 10));
     }
 
     @Test public void fromNowModeSnoozesFromTheMomentSnoozeWasPressed() {
@@ -198,6 +220,75 @@ public class AlarmSnoozeTest {
         runDismissCase("task", "Task notification Dismiss", false);
         runDismissCase("tts", "Alarm screen Dismiss", true);
         runDismissCase("task", "Task screen Dismiss", true);
+    }
+
+    @Test public void onePowerPressDismissesRingingAlarmAndTask() throws Exception {
+        prefs.edit().putString("power_button_action", "Dismiss").commit();
+        runSinglePowerPressDismissCase("tts", "Alarm single power press");
+        runSinglePowerPressDismissCase("task", "Task single power press");
+    }
+
+    @Test public void simultaneousAlarmAndTaskTriggersRingOldestFirstWithTheirOwnMessages() throws Exception {
+        String firstId = ID + "-queue-first";
+        String secondId = ID + "-queue-second";
+        String thirdId = ID + "-queue-third";
+        String[] ids = { firstId, secondId, thirdId };
+        long target = System.currentTimeMillis() + 6000L;
+        long clockOffset = prefs.getBoolean("manual_time_enabled", false)
+                ? prefs.getLong("manual_time_offset", 0L) : 0L;
+
+        AlarmPreferences.saveAlarm(context, firstId, target + clockOffset,
+                "Oldest alarm", "tts", "Message from oldest alarm", "female_1", 0L);
+        SystemClock.sleep(5L);
+        AlarmPreferences.saveAlarm(context, secondId, target + clockOffset,
+                "Middle task", "task", "Message from middle task", "female_1", 0L);
+        SystemClock.sleep(5L);
+        AlarmPreferences.saveAlarm(context, thirdId, target + clockOffset,
+                "Latest alarm", "tts", "Message from latest alarm", "female_1", 0L);
+        for (String id : ids) {
+            AlarmPreferences.scheduleAlarmClock(context, id, target + clockOffset,
+                    id.equals(firstId) ? "Oldest alarm" : (id.equals(secondId) ? "Middle task" : "Latest alarm"),
+                    id.equals(secondId) ? "task" : "tts",
+                    id.equals(firstId) ? "Message from oldest alarm" : (id.equals(secondId)
+                            ? "Message from middle task" : "Message from latest alarm"),
+                    "female_1", 0L);
+        }
+
+        sleepDisplay();
+        awaitNotificationContaining("Message from oldest alarm");
+        notification().actions[0].actionIntent.send();
+        awaitNotificationContaining("Message from middle task");
+        notification().actions[0].actionIntent.send();
+        awaitNotificationContaining("Message from latest alarm");
+        notification().actions[0].actionIntent.send();
+        awaitStopped();
+
+        for (String id : ids) AlarmPreferences.cancelAllAlarmIntents(context, id);
+    }
+
+    private void runSinglePowerPressDismissCase(String type, String label) throws Exception {
+        long target = System.currentTimeMillis() + 5000L;
+        long clockOffset = prefs.getBoolean("manual_time_enabled", false)
+                ? prefs.getLong("manual_time_offset", 0L) : 0L;
+        AlarmPreferences.saveAlarm(context, ID, target + clockOffset,
+                label, type, label, "female_1", 60000L);
+        AlarmPreferences.scheduleAlarmClock(context, ID, target + clockOffset,
+                label, type, label, "female_1", 60000L);
+        sleepDisplay();
+        awaitRinging();
+        assertAlarmScreen();
+
+        // Let the full-screen alarm finish waking, then send exactly one system power-key press.
+        SystemClock.sleep(1500L);
+        InstrumentationRegistry.getInstrumentation().getUiAutomation()
+                .executeShellCommand("input keyevent 26").close();
+        awaitStopped();
+
+        AlarmPreferences.SavedAlarm saved = AlarmPreferences.getAlarm(context, ID);
+        assertNotNull(saved);
+        assertEquals(label + " must not snooze after one power press", 0L, saved.snoozedUntil);
+        assertNull(label + " must remove the ringing notification", notification());
+        AlarmPreferences.cancelAllAlarmIntents(context, ID);
     }
 
     @Test public void draggingCenterRightDismissesAlarmAndTask() throws Exception {
@@ -454,6 +545,21 @@ public class AlarmSnoozeTest {
             if (item.getId() == AlarmNotificationHelper.NOTIFICATION_ID) return item.getNotification();
         }
         return null;
+    }
+
+    private void awaitNotificationContaining(String expectedText) {
+        long end = SystemClock.elapsedRealtime() + 15000L;
+        while (SystemClock.elapsedRealtime() < end) {
+            Notification current = notification();
+            if (current != null && current.extras != null) {
+                String title = String.valueOf(current.extras.getCharSequence(Notification.EXTRA_TITLE));
+                String text = String.valueOf(current.extras.getCharSequence(Notification.EXTRA_TEXT));
+                String bigText = String.valueOf(current.extras.getCharSequence(Notification.EXTRA_BIG_TEXT));
+                if ((title + " " + text + " " + bigText).contains(expectedText)) return;
+            }
+            SystemClock.sleep(100L);
+        }
+        fail("Ringing notification did not contain the active item's own message: " + expectedText);
     }
 
     private boolean playing() throws Exception {

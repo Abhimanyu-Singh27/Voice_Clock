@@ -23,6 +23,7 @@ public class AlarmPreferences {
         public String id;
         public long triggerTime;
         public long originalTriggerTime;
+        public long currentScheduledTime;
         public long snoozedUntil;
         public String label;
         public String type;
@@ -55,10 +56,12 @@ public class AlarmPreferences {
 
             JSONArray newArr = new JSONArray();
             String existingAudioUri = null;
+            long lastDeliveredOccurrence = 0L;
             for (int i = 0; i < arr.length(); i++) {
                 JSONObject obj = arr.getJSONObject(i);
                 if (id.equals(obj.optString("id"))) {
                     existingAudioUri = obj.optString("audioUri", null);
+                    lastDeliveredOccurrence = obj.optLong("lastDeliveredOccurrence", 0L);
                 } else {
                     newArr.put(obj);
                 }
@@ -68,6 +71,8 @@ public class AlarmPreferences {
             newObj.put("id", id);
             newObj.put("triggerTime", triggerTime);
             newObj.put("originalTriggerTime", triggerTime);
+            newObj.put("currentScheduledTime", triggerTime);
+            if (lastDeliveredOccurrence > 0L) newObj.put("lastDeliveredOccurrence", lastDeliveredOccurrence);
             newObj.put("label", label);
             newObj.put("type", type);
             newObj.put("text", text);
@@ -173,9 +178,12 @@ public class AlarmPreferences {
                 : Math.max(1, defaultMinutes) * 60_000L;
         if (saved != null && "from_now".equalsIgnoreCase(saved.snoozeMode)) return now + interval;
 
-        long anchor = saved != null && saved.triggerTime > 0L
-                ? saved.triggerTime
-                : (saved != null ? saved.originalTriggerTime : 0L);
+        long anchor = 0L;
+        if (saved != null) {
+            anchor = saved.currentScheduledTime > 0L
+                    ? saved.currentScheduledTime
+                    : (saved.triggerTime > 0L ? saved.triggerTime : saved.originalTriggerTime);
+        }
         if (anchor <= 0L) return now + interval;
         long elapsed = now - anchor;
         long steps = elapsed < 0L ? 1L : elapsed / interval + 1L;
@@ -215,6 +223,80 @@ public class AlarmPreferences {
         }
     }
 
+    /** Deduplicate the primary alarm and its delayed backup across process restarts. */
+    public static synchronized boolean claimDelivery(Context context, String id, long occurrence) {
+        if (context == null || id == null || occurrence <= 0L) return true;
+        try {
+            SharedPreferences prefs = context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE);
+            JSONArray alarms = new JSONArray(prefs.getString(KEY_ALARMS, "[]"));
+            for (int i = 0; i < alarms.length(); i++) {
+                JSONObject alarm = alarms.getJSONObject(i);
+                if (!id.equals(alarm.optString("id"))) continue;
+                if (alarm.optLong("lastDeliveredOccurrence", 0L) == occurrence) return false;
+                alarm.put("lastDeliveredOccurrence", occurrence);
+                prefs.edit().putString(KEY_ALARMS, alarms.toString()).commit();
+                return true;
+            }
+        } catch (Exception e) {
+            Log.w("VOICE_CLOCK", "Could not claim alarm delivery", e);
+        }
+        return true;
+    }
+
+    public static synchronized boolean isDeliveryClaimed(Context context, String id, long occurrence) {
+        if (context == null || id == null || occurrence <= 0L) return false;
+        try {
+            String saved = context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
+                    .getString(KEY_ALARMS, "[]");
+            JSONArray alarms = new JSONArray(saved);
+            for (int i = 0; i < alarms.length(); i++) {
+                JSONObject alarm = alarms.getJSONObject(i);
+                if (id.equals(alarm.optString("id"))) return alarm.optLong("lastDeliveredOccurrence", 0L) == occurrence;
+            }
+        } catch (Exception ignored) {}
+        return false;
+    }
+
+    public static synchronized void releaseDelivery(Context context, String id, long occurrence) {
+        if (context == null || id == null) return;
+        try {
+            SharedPreferences prefs = context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE);
+            JSONArray alarms = new JSONArray(prefs.getString(KEY_ALARMS, "[]"));
+            for (int i = 0; i < alarms.length(); i++) {
+                JSONObject alarm = alarms.getJSONObject(i);
+                if (id.equals(alarm.optString("id")) && alarm.optLong("lastDeliveredOccurrence", 0L) == occurrence) {
+                    alarm.remove("lastDeliveredOccurrence");
+                    prefs.edit().putString(KEY_ALARMS, alarms.toString()).commit();
+                    return;
+                }
+            }
+        } catch (Exception e) { Log.w("VOICE_CLOCK", "Could not release delivery", e); }
+    }
+
+    /** Records the scheduled occurrence that is currently ringing without changing its original time. */
+    public static synchronized void markAlarmTriggered(Context context, String id, long scheduledOccurrence) {
+        if (context == null || id == null || id.trim().isEmpty() || scheduledOccurrence <= 0L) return;
+        try {
+            SharedPreferences prefs = context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE);
+            JSONArray alarms = new JSONArray(prefs.getString(KEY_ALARMS, "[]"));
+            boolean changed = false;
+            for (int i = 0; i < alarms.length(); i++) {
+                JSONObject alarm = alarms.getJSONObject(i);
+                if (!id.equals(alarm.optString("id"))) continue;
+                if (alarm.optLong("originalTriggerTime", 0L) <= 0L) {
+                    alarm.put("originalTriggerTime", alarm.optLong("triggerTime", scheduledOccurrence));
+                }
+                alarm.put("currentScheduledTime", scheduledOccurrence);
+                alarm.remove("snoozedUntil");
+                changed = true;
+                break;
+            }
+            if (changed) prefs.edit().putString(KEY_ALARMS, alarms.toString()).commit();
+        } catch (Exception e) {
+            Log.w("VOICE_CLOCK", "Could not record active occurrence for " + id, e);
+        }
+    }
+
     public static synchronized void updateAlarmTrigger(Context context, String id, long nextTriggerTime) {
         if (context == null || id == null) return;
         try {
@@ -230,6 +312,7 @@ public class AlarmPreferences {
                         obj.put("originalTriggerTime", obj.optLong("triggerTime", 0L));
                     }
                     obj.put("triggerTime", nextTriggerTime);
+                    obj.put("currentScheduledTime", nextTriggerTime);
                     obj.remove("snoozedUntil");
                 }
                 newArr.put(obj);
@@ -269,9 +352,6 @@ public class AlarmPreferences {
             cancelAllAlarmIntents(context, alarmId);
             permanentlyDeleteAlarm(context, alarmId);
             AlarmNotificationHelper.cancelAlarmNotification(context, alarmId);
-            // Keep the one-shot completion event available if MainActivity is
-            // stopped while the full-screen alarm is being dismissed.
-            recordPendingAction(context, alarmId, "dismiss");
             return 0L;
         } else if (sa.repeatDays != null && !sa.repeatDays.isEmpty()) {
             java.util.Calendar base = java.util.Calendar.getInstance();
@@ -353,6 +433,7 @@ public class AlarmPreferences {
             }
 
             editor.commit();
+            AlarmCpuProtectionService.reconcile();
             Log.d("VOICE_CLOCK", "Permanently deleted and blacklisted alarm: " + id);
         } catch (Exception e) {
             e.printStackTrace();
@@ -399,6 +480,8 @@ public class AlarmPreferences {
     public static void cancelAllAlarmIntents(Context context, String alarmId) {
         if (context == null || alarmId == null || alarmId.trim().isEmpty()) return;
         try {
+            AlarmTriggerQueue.remove(context, alarmId);
+            cancelBackupTrigger(context, alarmId);
             AlarmManager am = (AlarmManager) context.getSystemService(Context.ALARM_SERVICE);
             int reqCode = alarmId.hashCode();
 
@@ -478,7 +561,7 @@ public class AlarmPreferences {
             } catch (Exception ignored) {}
 
             // Stop AlarmService if it is currently ringing for this alarm
-            AlarmService.stopRinging(context);
+            AlarmService.stopRinging(context, alarmId);
             AlarmWakeGuardService.cancel(alarmId);
 
             // Broadcast to dismiss AlarmActivity if currently visible
@@ -525,7 +608,9 @@ public class AlarmPreferences {
         if (alarmManager == null) return;
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && !alarmManager.canScheduleExactAlarms()) {
-            Log.e("VOICE_CLOCK", "Exact alarm access denied; not downgrading " + alarmId + " to an inexact delivery");
+            AlarmHealthLog.record(context, "exact_permission_denied", alarmId, triggerAtMillis);
+            Log.e("VOICE_CLOCK", "Exact alarm access denied for " + alarmId);
+            warnSchedulingUnavailable(context);
             return;
         }
 
@@ -541,11 +626,14 @@ public class AlarmPreferences {
             scheduledTrigger = Math.max(System.currentTimeMillis(), physicalTrigger - 1000L);
         }
         cancelWakeGuard(context, alarmId);
+        cancelBackupTrigger(context, alarmId);
 
         final String selectedVoice = (voice != null && !voice.trim().isEmpty()) ? voice : "female_1";
         int reqCode = alarmId.hashCode();
 
-        Intent showIntent = new Intent(context, AlarmActivity.class);
+        // The system's next-alarm affordance opens the app without starting
+        // the ringing screen before the alarm is due.
+        Intent showIntent = new Intent(context, MainActivity.class);
         showIntent.setAction("com.voiceclock.vc.ACTION_ALARM_SHOW_" + alarmId);
         showIntent.putExtra("alarmId", alarmId);
         showIntent.putExtra("triggerTime", physicalTrigger);
@@ -612,6 +700,7 @@ public class AlarmPreferences {
             } else {
                 alarmManager.setExact(AlarmManager.RTC_WAKEUP, scheduledTrigger, broadcastPi);
             }
+            AlarmHealthLog.record(context, "scheduled", alarmId, scheduledTrigger);
             Log.d("VOICE_CLOCK", "Successfully scheduled setAlarmClock for " + alarmId + " at " + scheduledTrigger
                     + " (requested=" + physicalTrigger + ")");
         } catch (SecurityException se) {
@@ -623,53 +712,81 @@ public class AlarmPreferences {
                     alarmManager.setExact(AlarmManager.RTC_WAKEUP, scheduledTrigger, broadcastPi);
                 }
             } catch (Exception e1) {
+                AlarmHealthLog.record(context, "schedule_failed", alarmId, scheduledTrigger);
                 Log.e("VOICE_CLOCK", "Exact alarm scheduling failed for " + alarmId + "; event remains saved for recovery", e1);
+                warnSchedulingUnavailable(context);
             }
         }
 
-        // Start a short wake guard before the deadline. The ordinary alarm remains
-        // scheduled as a backup and continues to use the existing ring path.
-        Intent guardIntent = new Intent(context, AlarmReceiver.class);
-        guardIntent.addFlags(Intent.FLAG_RECEIVER_FOREGROUND);
-        guardIntent.setAction("com.voiceclock.vc.ACTION_ALARM_PREWAKE_" + alarmId);
-        guardIntent.setPackage(context.getPackageName());
-        guardIntent.putExtra("alarmId", alarmId);
-        guardIntent.putExtra("triggerTime", physicalTrigger);
-        guardIntent.putExtra("deliveryTime", scheduledTrigger);
-        guardIntent.putExtra("label", label);
-        guardIntent.putExtra("type", type);
-        guardIntent.putExtra("text", text);
-        guardIntent.putExtra("voice", selectedVoice);
-        guardIntent.putExtra("mode", "task".equals(type) ? "task" : "alarm");
-        guardIntent.putExtra("intervalMs", intervalMs);
-        PendingIntent guardPi = PendingIntent.getBroadcast(
-                context,
-                reqCode + 3000,
-                guardIntent,
-                PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
-        );
-        long now = System.currentTimeMillis();
-        long guardTime = Math.max(now + 1000L, scheduledTrigger - AlarmWakeGuardService.PREWAKE_WINDOW_MS);
-        if (scheduledTrigger - now <= AlarmWakeGuardService.PREWAKE_WINDOW_MS
-                && AlarmWakeGuardService.arm(context, guardIntent)) {
-            AlarmManager oldAlarmManager = (AlarmManager) context.getSystemService(Context.ALARM_SERVICE);
-            if (oldAlarmManager != null) oldAlarmManager.cancel(guardPi);
-            guardPi.cancel();
-            Log.d("VOICE_CLOCK", "Started wake guard immediately for near-term alarm " + alarmId);
-            return;
-        }
+        // The backup is also an alarm-clock request. Unlike allow-while-idle
+        // alarms, alarm clocks are not subject to the per-app idle frequency
+        // limit. Both carry the same occurrence and are deduplicated on receipt.
+        Intent backup = new Intent(broadcastIntent);
+        backup.setAction("com.voiceclock.vc.ACTION_ALARM_BACKUP_" + alarmId);
+        PendingIntent backupPi = PendingIntent.getBroadcast(context, reqCode, backup,
+                PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
         try {
+            long backupTime = scheduledTrigger + 15000L;
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-                alarmManager.setAlarmClock(new AlarmManager.AlarmClockInfo(guardTime, showPi), guardPi);
+                    alarmManager.setAlarmClock(new AlarmManager.AlarmClockInfo(backupTime, showPi), backupPi);
             } else {
-                alarmManager.setExact(AlarmManager.RTC_WAKEUP, guardTime, guardPi);
+                alarmManager.setExact(AlarmManager.RTC_WAKEUP, backupTime, backupPi);
             }
-            Log.d("VOICE_CLOCK", "Scheduled wake guard for " + alarmId + " at " + guardTime
-                    + " before final deadline " + scheduledTrigger);
         } catch (Exception e) {
-            Log.e("VOICE_CLOCK", "Wake guard scheduling failed for " + alarmId
-                    + "; primary exact alarm remains scheduled", e);
+            AlarmHealthLog.record(context, "backup_schedule_failed", alarmId, scheduledTrigger);
+            Log.w("VOICE_CLOCK", "Could not schedule backup for " + alarmId, e);
         }
+        // Prepare a short-lived local fallback before the alarm. Android may
+        // defer this request too, so the primary and backup remain scheduled.
+        long now = System.currentTimeMillis();
+        if (physicalTrigger - now >= 5000L) {
+            Intent prewake = new Intent(broadcastIntent)
+                    .setAction("com.voiceclock.vc.ACTION_ALARM_PREWAKE_" + alarmId)
+                    .putExtra("deliveryTime", physicalTrigger + 15000L);
+            PendingIntent guardPi = PendingIntent.getBroadcast(context, reqCode + 3000, prewake,
+                    PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+            long prepareAt = Math.max(now + 1000L,
+                    physicalTrigger - AlarmWakeGuardService.PREWAKE_WINDOW_MS);
+            try {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                    alarmManager.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, prepareAt, guardPi);
+                } else {
+                    alarmManager.setExact(AlarmManager.RTC_WAKEUP, prepareAt, guardPi);
+                }
+                AlarmHealthLog.record(context, "wake_guard_scheduled", alarmId, prepareAt);
+            } catch (Exception e) {
+                guardPi.cancel();
+                AlarmHealthLog.record(context, "wake_guard_schedule_failed", alarmId, physicalTrigger);
+                Log.w("VOICE_CLOCK", "Could not schedule wake guard", e);
+            }
+        }
+        AlarmCpuProtectionService.reconcile();
+
+    }
+
+    public static void cancelBackupTrigger(Context context, String id) {
+        cancelBackupAction(context, id, "com.voiceclock.vc.ACTION_ALARM_BACKUP_");
+    }
+
+    private static void cancelBackupAction(Context context, String id, String action) {
+        if (context == null || id == null) return;
+        Intent intent = new Intent(context, AlarmReceiver.class);
+        intent.setAction(action + id);
+        intent.setPackage(context.getPackageName());
+        PendingIntent pi = PendingIntent.getBroadcast(context, id.hashCode(), intent,
+                PendingIntent.FLAG_NO_CREATE | PendingIntent.FLAG_IMMUTABLE);
+        if (pi != null) {
+            AlarmManager manager = (AlarmManager) context.getSystemService(Context.ALARM_SERVICE);
+            if (manager != null) manager.cancel(pi);
+            pi.cancel();
+        }
+    }
+
+    private static void warnSchedulingUnavailable(Context context) {
+        new android.os.Handler(android.os.Looper.getMainLooper()).post(() ->
+                android.widget.Toast.makeText(context.getApplicationContext(),
+                        "Exact alarms are unavailable. Allow Alarms & reminders in Android settings.",
+                        android.widget.Toast.LENGTH_LONG).show());
     }
 
     public static void cancelWakeGuard(Context context, String alarmId) {
@@ -677,6 +794,7 @@ public class AlarmPreferences {
         try {
             Intent guardIntent = new Intent(context, AlarmReceiver.class);
             guardIntent.setAction("com.voiceclock.vc.ACTION_ALARM_PREWAKE_" + alarmId);
+            guardIntent.setPackage(context.getPackageName());
             PendingIntent guardPi = PendingIntent.getBroadcast(
                     context, alarmId.hashCode() + 3000, guardIntent,
                     PendingIntent.FLAG_NO_CREATE | PendingIntent.FLAG_IMMUTABLE
@@ -785,6 +903,7 @@ public class AlarmPreferences {
                 a.id = obj.optString("id");
                 a.triggerTime = obj.optLong("triggerTime");
                 a.originalTriggerTime = obj.optLong("originalTriggerTime", a.triggerTime);
+                a.currentScheduledTime = obj.optLong("currentScheduledTime", a.triggerTime);
                 a.snoozedUntil = obj.optLong("snoozedUntil", 0);
                 a.label = obj.optString("label");
                 a.type = obj.optString("type");
@@ -898,7 +1017,7 @@ public class AlarmPreferences {
 
     public static synchronized int getSilenceAfter(Context context) {
         SharedPreferences prefs = context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE);
-        return prefs.getInt(KEY_SILENCE_AFTER, 60); // default 1 minute (60s)
+        return prefs.getInt(KEY_SILENCE_AFTER, -1); // Ring until explicitly stopped by default
     }
 
     public static synchronized int getAlarmVolume(Context context) {
@@ -1002,33 +1121,13 @@ public class AlarmPreferences {
                 .apply();
     }
 
-    public static synchronized void saveBrevoConfig(Context context, String apiKey, String senderEmail, String senderName) {
+    public static synchronized void clearBrevoConfig(Context context) {
         if (context == null) return;
-        try {
-            SharedPreferences prefs = context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE);
-            prefs.edit()
-                    .putString("brevo_api_key", apiKey != null ? apiKey.trim() : "")
-                    .putString("brevo_sender_email", senderEmail != null ? senderEmail.trim() : "")
-                    .putString("brevo_sender_name", senderName != null ? senderName.trim() : "")
-                    .apply();
-        } catch (Exception e) {
-            e.printStackTrace();
-        }
-    }
-
-    public static synchronized String getBrevoApiKey(Context context) {
-        if (context == null) return "";
-        return context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE).getString("brevo_api_key", "");
-    }
-
-    public static synchronized String getBrevoSenderEmail(Context context) {
-        if (context == null) return "myadminss.businessss@gmail.com";
-        return context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE).getString("brevo_sender_email", "myadminss.businessss@gmail.com");
-    }
-
-    public static synchronized String getBrevoSenderName(Context context) {
-        if (context == null) return "SevasSetus";
-        return context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE).getString("brevo_sender_name", "SevasSetus");
+        context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE).edit()
+                .remove("brevo_api_key")
+                .remove("brevo_sender_email")
+                .remove("brevo_sender_name")
+                .apply();
     }
 
     public static synchronized void saveVcAccount(Context context, String accountJson) {

@@ -277,6 +277,25 @@ button:active {
   color: #023;
 }
 
+/* Give advanced alarm details the warm orange used by the clock display. */
+#alarmFormView[data-alarm-mode="advanced"] #alarmAdvancedModeBtn {
+  color: #ffa500;
+}
+
+#alarmFormFields[data-alarm-mode="advanced"] :is(input, select, textarea, label, .repeat-days-hint),
+#alarmFormFields[data-alarm-mode="advanced"] :is(input, select, textarea)::placeholder,
+#alarmFormFields[data-alarm-mode="advanced"] .fake-placeholder,
+#alarmEditView[data-alarm-mode="advanced"] .form-card :is(input, select, textarea, label, .repeat-days-hint),
+#alarmEditView[data-alarm-mode="advanced"] .form-card :is(input, select, textarea)::placeholder,
+#alarmEditView[data-alarm-mode="advanced"] .form-card .fake-placeholder {
+  color: #ffa500;
+}
+
+#alarmFormFields[data-alarm-mode="advanced"] .day-pill,
+#alarmEditView[data-alarm-mode="advanced"] .day-pill {
+  color: #ffa500;
+}
+
 .alarm-form-fields.mode-slide-from-right {
   animation: alarmModeSlideFromRight 230ms ease-out;
 }
@@ -372,7 +391,7 @@ button:active {
   transform: scale(0.98);
 }
 
-/* ================= ALARMS & TASKS HISTORY LIST (matching alarm_image.jpeg) ================= */
+/* ================= ALARMS & TASKS HISTORY LIST ================= */
 .alarm-history-list {
   display: flex;
   flex-direction: column;
@@ -399,6 +418,12 @@ button:active {
 
 .alarm-item-card.disabled .alarm-item-sub {
   opacity: 0.55;
+}
+
+#alarmsList .alarm-item-card[data-alarm-mode="advanced"] .alarm-item-time,
+#alarmsList .alarm-item-card[data-alarm-mode="advanced"] .alarm-item-sub,
+#alarmsList .alarm-item-card[data-alarm-mode="advanced"] .snooze-badge {
+  color: #ffa500;
 }
 
 .alarm-item-left {
@@ -536,15 +561,41 @@ input:checked + .slider:before {
 
 /* ================= FLOATING ACTION BUTTON (+) ================= */
 .fab-wrapper {
-  position: fixed;
-  bottom: 86px;
-  left: 0;
-  right: 0;
+  position: static;
+  flex: 0 0 auto;
+  padding: 16px 0 12px;
   display: flex;
   justify-content: center;
   align-items: center;
   pointer-events: none;
-  z-index: 80;
+}
+
+/* Keep the add button in its own row below the scrolling cards. */
+#alarmListView:not(.hidden),
+#taskListView:not(.hidden) {
+  display: flex;
+  flex-direction: column;
+  height: calc(100vh - 100px);
+  height: calc(100dvh - 100px);
+}
+
+#alarmListView .tab-header,
+#taskListView .tab-header {
+  flex: 0 0 auto;
+}
+
+#alarmsList,
+#tasksList {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  padding-bottom: 16px;
+  scroll-padding-bottom: 16px;
+}
+
+#alarmsList > *,
+#tasksList > * {
+  flex-shrink: 0;
 }
 
 .fab-plus-btn {
@@ -596,6 +647,11 @@ input:checked + .slider:before {
   box-sizing: border-box;
 }
 
+/* Notifications can be opened from the Family Hub or Settings. */
+#notificationsView {
+  z-index: 600;
+}
+
 .settings-header {
   display: flex;
   align-items: center;
@@ -640,6 +696,18 @@ body.light .setting-item {
 
 .setting-item.clickable {
   cursor: pointer;
+}
+
+#settingAlarmHealthBtn {
+  width: 100%;
+  text-align: left;
+  font: inherit;
+  color: var(--text);
+  background: transparent;
+  border-top: 0;
+  border-left: 0;
+  border-right: 0;
+  border-radius: 0;
 }
 
 .setting-item.clickable:active {
@@ -688,7 +756,7 @@ body.light .setting-item {
 }
 
 /* ================= IN-APP SNOOZE / DISMISS RINGING MODAL ================= */
-/* Matches snooze_or_dismiss_image.jpeg exactly */
+/* Alarm snooze and dismiss controls */
 .full-screen-alarm-modal {
   position: fixed;
   inset: 0;
@@ -1383,6 +1451,76 @@ body.light .validation-dialog {
 
 body.light .validation-dialog-message {
   color: #536273;
+}
+
+.app-confirm-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 100110;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  background: rgba(3, 10, 17, 0.68);
+  -webkit-backdrop-filter: blur(7px);
+  backdrop-filter: blur(7px);
+}
+
+.app-confirm-dialog {
+  width: min(100%, 390px);
+  padding: 22px;
+  border: 1px solid var(--card-border);
+  border-radius: 18px;
+  background: var(--card-bg);
+  color: var(--text);
+  box-shadow: 0 22px 70px rgba(0, 0, 0, 0.45);
+}
+
+.app-confirm-title {
+  margin: 0;
+  color: var(--text);
+  font-size: 18px;
+  line-height: 1.3;
+}
+
+.app-confirm-message {
+  margin: 10px 0 20px;
+  color: var(--muted);
+  font-size: 14px;
+  line-height: 1.5;
+}
+
+.app-confirm-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
+}
+
+.app-confirm-actions button {
+  min-height: 40px;
+  padding: 9px 15px;
+  border: 1px solid var(--card-border);
+  border-radius: 10px;
+  color: var(--text);
+  background: var(--item-bg);
+  font: inherit;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.app-confirm-actions .app-confirm-accept {
+  border-color: transparent;
+  color: #092027;
+  background: var(--accent, #54d6c7);
+}
+
+.app-confirm-actions .app-confirm-accept.danger {
+  color: #fff;
+  background: #c84040;
+}
+
+.app-confirm-actions button:focus-visible {
+  outline: 3px solid var(--accent, #54d6c7);
+  outline-offset: 2px;
 }
 
 @keyframes validationBackdropIn {
@@ -2801,24 +2939,6 @@ body.light .new-ver-row {
    REMIND FAMILY & FRIENDS, NOTIFICATIONS & SIDEBAR STYLES
    ============================================================ */
 
-/* Badges on Settings Items */
-.family-status-pill {
-  background: rgba(56, 189, 248, 0.15);
-  color: #38bdf8;
-  border: 1px solid rgba(56, 189, 248, 0.35);
-  font-size: 11px;
-  font-weight: 600;
-  padding: 2px 8px;
-  border-radius: 999px;
-  letter-spacing: 0.3px;
-}
-
-.family-status-pill.connected {
-  background: rgba(16, 185, 129, 0.15);
-  color: #34d399;
-  border-color: rgba(52, 211, 153, 0.35);
-}
-
 .notif-count-badge, .hub-notif-pill {
   background: #ef4444;
   color: #ffffff;
@@ -2842,6 +2962,29 @@ body.light .new-ver-row {
   text-align: center;
   padding: 24px 16px 18px;
   margin-bottom: 16px;
+}
+
+.family-tab-card {
+  margin-top: 20px;
+  padding: 24px 20px;
+  text-align: center;
+}
+
+.family-tab-card .family-hero-icon-wrap {
+  margin: 0 auto 14px;
+}
+
+.family-tab-card h2 {
+  margin: 0 0 8px;
+  color: var(--text);
+  font-size: 20px;
+}
+
+.family-tab-card p {
+  margin: 0 auto 12px;
+  max-width: 360px;
+  color: var(--muted);
+  line-height: 1.5;
 }
 
 .family-hero-icon-wrap {
@@ -3881,6 +4024,122 @@ body.light .vc-id-big-value {
   border-color: rgba(56, 189, 248, 0.35);
 }
 
+.activity-log-heading-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 18px;
+}
+
+.activity-log-heading-row h3 {
+  margin: 0;
+}
+
+.activity-log-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 4px;
+  flex: 0 0 auto;
+}
+
+.activity-log-subtitle {
+  margin: 4px 0 0;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.activity-log-list {
+  display: flex;
+  flex-direction: column;
+  margin-top: 6px;
+}
+
+.activity-log-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  min-height: 46px;
+  padding: 7px 2px;
+  border: 0;
+  border-bottom: 1px solid var(--card-border);
+  border-radius: 0;
+  background: transparent;
+  color: var(--text);
+}
+
+.activity-log-copy {
+  min-width: 0;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.activity-log-title {
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.25;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.activity-log-meta {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1.25;
+}
+
+.activity-log-detail,
+.activity-log-time {
+  margin: 0;
+  color: var(--muted);
+  font-size: inherit;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.activity-log-detail {
+  flex: 1;
+}
+
+.activity-log-time {
+  flex: 0 0 auto;
+}
+
+.activity-log-delete {
+  flex: 0 0 34px;
+  width: 34px;
+  height: 34px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  border-radius: 50%;
+  padding: 0;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.activity-log-delete:active {
+  background: var(--card-bg);
+}
+
+.activity-log-delete svg {
+  width: 18px;
+  height: 18px;
+  fill: currentColor;
+}
+
 .notif-icon-circle {
   width: 36px;
   height: 36px;
@@ -3942,14 +4201,6 @@ body.light .vc-id-big-value {
   padding: 40px 20px;
   color: var(--muted);
   font-size: 13px;
-}
-
-.owner-secret-tap {
-  touch-action: manipulation;
-  -webkit-user-select: none;
-  user-select: none;
-  cursor: pointer;
-  display: inline-block;
 }
 
 .trusted-vc-card {

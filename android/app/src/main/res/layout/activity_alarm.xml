@@ -47,7 +47,7 @@
 
     </LinearLayout>
 
-    <!-- Bottom Controls matching snooze_or_dismiss_image.jpeg -->
+    <!-- Bottom snooze and dismiss controls -->
     <RelativeLayout
         android:id="@+id/bottomControls"
         android:layout_width="match_parent"
