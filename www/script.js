@@ -539,7 +539,7 @@ function initVoiceClockApp() {
       swUpdateTypeLabel: 'Update Type',
       swReleaseDateLabel: 'Release Date',
       swPackageSizeLabel: 'Package Size',
-      swChangelogHeading: "What's New in this Update:",
+      swChangelogHeading: 'Release notes',
       applyUpdateBtnText: 'Update to New Version',
       dismissUpdateBtnText: 'Not Now',
       swProgressLabel: 'Downloading Update Package...',
@@ -799,7 +799,7 @@ function initVoiceClockApp() {
       swUpdateTypeLabel: 'अपडेट का प्रकार',
       swReleaseDateLabel: 'रिलीज़ की तारीख',
       swPackageSizeLabel: 'पैकेज का आकार',
-      swChangelogHeading: 'इस अपडेट में नया क्या है:',
+      swChangelogHeading: 'रिलीज़ नोट्स',
       applyUpdateBtnText: 'नया संस्करण अपडेट करें',
       dismissUpdateBtnText: 'बाद में',
       swProgressLabel: 'अपडेट पैकेज डाउनलोड हो रहा है...',
@@ -2524,6 +2524,105 @@ function initVoiceClockApp() {
     'update-manifest.json'
   ];
 
+  function cleanReleaseNoteText(value) {
+    return String(value || '')
+      .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
+      .replace(/\*\*(.*?)\*\*/g, '$1')
+      .replace(/__(.*?)__/g, '$1')
+      .replace(/\*(.*?)\*/g, '$1')
+      .replace(/_(.*?)_/g, '$1')
+      .replace(/`([^`]*)`/g, '$1')
+      .trim();
+  }
+
+  function parseGitHubReleaseNotes(markdown, fallbackTitle) {
+    const entries = [];
+    let paragraphLines = [];
+    let currentList = null;
+    const flushParagraph = () => {
+      if (!paragraphLines.length) return;
+      entries.push({ type: 'paragraph', text: cleanReleaseNoteText(paragraphLines.join(' ')) });
+      paragraphLines = [];
+    };
+    const flushList = () => { currentList = null; };
+
+    String(markdown || '').split(/\r?\n/).forEach(rawLine => {
+      const line = rawLine.trim();
+      if (!line) {
+        flushParagraph();
+        flushList();
+        return;
+      }
+      const heading = line.match(/^#{1,6}\s+(.+?)\s*#*$/);
+      if (heading) {
+        flushParagraph();
+        flushList();
+        entries.push({ type: 'heading', text: cleanReleaseNoteText(heading[1]) });
+        return;
+      }
+      const bullet = line.match(/^(?:[-*+]\s+|\d+[.)]\s+)(.+)$/);
+      if (bullet) {
+        flushParagraph();
+        if (!currentList) {
+          currentList = { type: 'list', items: [] };
+          entries.push(currentList);
+        }
+        currentList.items.push(cleanReleaseNoteText(bullet[1]));
+        return;
+      }
+      flushList();
+      paragraphLines.push(line);
+    });
+    flushParagraph();
+
+    if (!entries.length && fallbackTitle) {
+      entries.push({ type: 'heading', text: cleanReleaseNoteText(fallbackTitle) });
+    }
+    return entries;
+  }
+
+  function renderReleaseNotes(container, notes) {
+    if (!container) return;
+    container.replaceChildren();
+    const entries = Array.isArray(notes) ? notes : [];
+    let list = null;
+    entries.forEach(entry => {
+      if (typeof entry === 'string') {
+        if (!list) {
+          list = document.createElement('ul');
+          list.className = 'changelog-bullets';
+          container.appendChild(list);
+        }
+        const item = document.createElement('li');
+        item.textContent = entry;
+        list.appendChild(item);
+        return;
+      }
+
+      list = null;
+      if (entry?.type === 'heading' && entry.text) {
+        const heading = document.createElement('h5');
+        heading.className = 'changelog-section-heading';
+        heading.textContent = entry.text;
+        container.appendChild(heading);
+      } else if (entry?.type === 'paragraph' && entry.text) {
+        const paragraph = document.createElement('p');
+        paragraph.className = 'changelog-paragraph';
+        paragraph.textContent = entry.text;
+        container.appendChild(paragraph);
+      } else if (entry?.type === 'list' && Array.isArray(entry.items) && entry.items.length) {
+        const items = document.createElement('ul');
+        items.className = 'changelog-bullets';
+        entry.items.forEach(text => {
+          const item = document.createElement('li');
+          item.textContent = text;
+          items.appendChild(item);
+        });
+        container.appendChild(items);
+      }
+    });
+  }
+
   async function checkRemoteUpdateManifest() {
     // 1. Primary: Check GitHub Releases API for published APK releases
     try {
@@ -2544,18 +2643,7 @@ function initVoiceClockApp() {
             } catch (dErr) {}
           }
 
-          let bullets = [];
-          if (release.body) {
-            bullets = release.body
-              .split('\n')
-              .map(l => l.trim())
-              .filter(l => l.length > 0)
-              .map(l => l.replace(/^[-*#\d.]+\s*/, '').trim())
-              .filter(l => l.length > 0);
-          }
-          if (bullets.length === 0) {
-            bullets = [release.name || ('Release v' + tag)];
-          }
+          const releaseNotes = parseGitHubReleaseNotes(release.body, release.name || ('Release v' + tag));
 
           pendingUpdateRelease = {
             version: tag,
@@ -2565,8 +2653,8 @@ function initVoiceClockApp() {
             type_hi: 'गिटहब आधिकारिक APK रिलीज़',
             size: apkSizeMB,
             size_hi: apkSizeMB,
-            changelog: bullets,
-            changelog_hi: bullets,
+            changelog: releaseNotes,
+            changelog_hi: releaseNotes,
             downloadUrl: downloadUrl,
             isApk: true,
             releaseUrl: release.html_url
@@ -2766,13 +2854,10 @@ function initVoiceClockApp() {
         if (newVerSize) newVerSize.textContent = isHi ? (latestRelease.size_hi || latestRelease.size || '~10 MB') : (latestRelease.size || '~10 MB');
 
         if (newVerChangelogList) {
-          newVerChangelogList.innerHTML = '';
-          const changelogItems = isHi ? (latestRelease.changelog_hi || latestRelease.changelog || ['नई सुविधाएं और बग सुधार']) : (latestRelease.changelog || ['New features and bug fixes']);
-          changelogItems.forEach(item => {
-            const li = document.createElement('li');
-            li.textContent = item;
-            newVerChangelogList.appendChild(li);
-          });
+          const changelogItems = isHi
+            ? (latestRelease.changelog_hi || latestRelease.changelog || ['नई सुविधाएं और बग सुधार'])
+            : (latestRelease.changelog || ['New features and bug fixes']);
+          renderReleaseNotes(newVerChangelogList, changelogItems);
         }
 
         const applyBtnTextEl = $('applyUpdateBtnText');

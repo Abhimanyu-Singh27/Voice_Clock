@@ -2590,6 +2590,25 @@ body.light .new-ver-row {
   font-weight: 600;
 }
 
+.changelog-section-heading {
+  margin: 10px 0 4px;
+  color: var(--text);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.4;
+}
+
+.changelog-section-heading:first-child {
+  margin-top: 0;
+}
+
+.changelog-paragraph {
+  margin: 2px 0 8px;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.6;
+}
+
 .changelog-bullets {
   margin: 0;
   padding-left: 18px;

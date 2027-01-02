@@ -206,11 +206,11 @@ test('uploaded alarm audio is read, persisted, restored, and played on Android',
   assert.match(alarmService, /mediaPlayer\.start\(\)/);
 });
 
-test('release metadata exposes version 1.1.1 and scanner has APK release handling', () => {
+test('APK metadata exposes version 1.1.3 and scanner has APK release handling', () => {
   const build = fs.readFileSync(path.join(__dirname, '..', 'android', 'app', 'build.gradle'), 'utf8');
   const manifest = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'update-manifest.json'), 'utf8').replace(/^\uFEFF/, ''));
-  assert.match(build, /versionCode 3/);
-  assert.match(build, /versionName "1\.1\.1"/);
+  assert.match(build, /versionCode 5/);
+  assert.match(build, /versionName "1\.1\.3"/);
   assert.equal(manifest.latestVersion, '1.1.1');
   assert.match(manifest.downloadUrl, /releases\/download\/v1\.1\.1\/VoiceClock-v1\.1\.1\.apk$/);
   assert.match(source, /GITHUB_RELEASES_API = 'https:\/\/api\.github\.com\/repos\/Abhimanyu-Singh27\/Voice_Clock\/releases\/latest'/);
